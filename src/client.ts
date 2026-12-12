@@ -84,7 +84,7 @@ function ensure(profile: string) {
 export async function request(
   profile: string,
   command: Command,
-  id: string = randomUUID()
+  id: string = command.op === 'apply' ? 'apply-' + command.id : randomUUID()
 ): Promise<unknown> {
   if (command.op !== 'shutdown') await ensure(profile)
   return decode(await connect(profile, '/command', JSON.stringify(command), id))

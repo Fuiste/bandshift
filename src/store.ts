@@ -66,7 +66,9 @@ export function openStore(dir: string) {
       const rows = db.prepare('SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT 20').all(after)
       return {
         revision: cursor,
-        gap: rows.length > 0 && Number(rows[0]!.seq) !== after + 1,
+        next: Number(rows.at(-1)?.seq ?? cursor),
+        hasMore: Number(rows.at(-1)?.seq ?? cursor) < cursor,
+        gap: after > cursor || (rows.length > 0 && Number(rows[0]!.seq) !== after + 1),
         events: rows.map((x) => ({ ...x, patch: JSON.parse(String(x.patch)) }))
       }
     },

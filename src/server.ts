@@ -23,6 +23,7 @@ export async function serve(profile: string) {
     for (const client of streams) {
       if (client.destroyed) continue
       if (client.writableLength > 512 * 1024) {
+        if (e.type === 'status' || e.type === 'error') client.destroy()
         drop()
         continue
       }
@@ -89,7 +90,9 @@ export async function serve(profile: string) {
     if (server.listening) {
       const stopped = once(server, 'close')
       server.close()
+      const force = setTimeout(() => server.closeAllConnections(), 1000)
       await stopped
+      clearTimeout(force)
     }
     await station.dispose()
   }
