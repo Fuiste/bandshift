@@ -1,11 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { StationEvent } from './station.ts'
-contextBridge.exposeInMainWorld('bandshift', {
-  request: (command: unknown) => ipcRenderer.invoke('station:request', command),
-  subscribe: (callback: (event: StationEvent) => void) => {
-    const forward = (_event: unknown, payload: StationEvent) => callback(payload)
+import type { Bridge, DesktopEvent } from './bridge.ts'
+const bridge: Bridge = {
+  request: (command) => ipcRenderer.invoke('station:request', command),
+  subscribe: (callback) => {
+    const forward = (_event: unknown, payload: DesktopEvent) => callback(payload)
     ipcRenderer.on('station:event', forward)
     ipcRenderer.send('station:observe')
     return () => ipcRenderer.removeListener('station:event', forward)
   }
-})
+}
+contextBridge.exposeInMainWorld('bandshift', bridge)
