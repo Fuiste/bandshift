@@ -67,8 +67,7 @@ export function measure(bins, peak,config,rate) {
 }
 
 // Each line spans 100 ms of elapsed time. Blank lines denote unobserved intervals.
-export function spectrum() {
-  const raster = document.createElement('canvas')
+export function spectrum(raster=document.createElement('canvas')) {
   const brush = raster.getContext('2d')
   let current, frozen, peak, lastStamp, palette, measurements
   const history = new Array(rows)
@@ -97,7 +96,7 @@ export function spectrum() {
     const bandLeft = clamp(mid + low / range * size,left,right)
     const bandRight = clamp(mid + high / range * size,left,right)
     const band = Math.max(1,bandRight-bandLeft)
-    const bins = frozen?.bins ?? current
+    const bins = frozen ? frozen.bins : current
     const width = (bins?.length || 2048) / 2 ** view.zoom
     const offset = ((bins?.length || 2048) - width) / 2
 
@@ -140,7 +139,8 @@ export function spectrum() {
           c.fill()
         }
       }
-      if (view.peak && peak) trace(peak, '#ff8b4f99')
+      const peakTrace=frozen?frozen.peak:peak
+      if (view.peak && peakTrace) trace(peakTrace, '#ff8b4f99')
       trace(bins, '#dae1df', fill)
       c.save()
       c.beginPath()
@@ -150,10 +150,10 @@ export function spectrum() {
       c.restore()
       const stamp = frozen?.stamp ?? lastStamp
       if (!palette || palette.width !== width || palette.bw !== bw) {
-        palette = { width, offset, lo:width*(.5+low/range), hi:width*(.5+high/range), bw, black: measurements.floor - 9 }
+        palette = { width, offset, lo:width*(.5+low/range), hi:width*(.5+high/range), bw, black: (frozen?.measurements??measurements).floor - 9 }
         raster.width = width
         raster.height = rows
-        for (let i = 0; i < rows; i++) paintRow(i, history[i])
+        for (let i = 0; i < rows; i++) paintRow(i, (frozen?.history??history)[i])
       }
       const count = (stamp % rows) + 1
       c.save()
@@ -207,16 +207,20 @@ export function spectrum() {
   }
   return {
     draw,
-    get latest() { return measurements },
+    get latest() { return frozen ? frozen.measurements : measurements },
     reset() {
       history.fill(undefined)
       current = frozen = peak = palette = lastStamp = measurements = undefined
     },
-    hold(on) { frozen = on && current ? { bins: current, stamp: lastStamp } : undefined },
+    // A frozen view captures immutable frames. Live history keeps moving beneath it.
+    hold(on) {
+      frozen = on ? { bins:current,stamp:lastStamp,measurements,history:history.slice(),peak:peak?.slice() } : undefined
+      if(!on) palette=undefined
+    },
     clearPeak() { peak = undefined },
     push(event, view, time, state) {
       const { bins } = event
-      if (view.frozen || !bins.length) return
+      if (!bins.length) return
       measurements = measure(bins, event.peak, state.config, span(state,{zoom:0}))
       current = bins
       if (view.peak) {
@@ -227,10 +231,10 @@ export function spectrum() {
       const first = Math.max(stamp - rows, lastStamp ?? stamp)
       for (let i = first + 1; i < stamp; i++) {
         history[i % rows] = undefined
-        if (palette) paintRow(i)
+        if (palette && !frozen) paintRow(i)
       }
       history[stamp % rows] = bins
-      if (palette) paintRow(stamp, bins)
+      if (palette && !frozen) paintRow(stamp, bins)
       lastStamp = stamp
     },
   }

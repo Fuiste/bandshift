@@ -18,7 +18,7 @@ let baseTune, pendingHz, refreshId, prevFocus
 function notify(text) {
   clearTimeout(toast)
   notice.textContent = text
-  toast = setTimeout(()=>{ notice.textContent='' },3400)
+  toast = setTimeout(()=>{ notice.textContent='' },2300)
 }
 function selection() {
   const form=find('form#import')
@@ -113,12 +113,16 @@ function render() {
 
 function acceptSnapshot(next,force=false) {
   const old = state
+  if(old && next.revision<old.revision) {
+    if(force) render()
+    return
+  }
   if (!old || spectrumKey(old) !== spectrumKey(next)) {
     scope.reset()
     audio.reset()
-    tracks.reset()
     view = {...view, frozen:false}
   }
+  if(!old || old.inputs.sbs!==next.inputs.sbs) tracks.reset()
   state = next
   desk.configure(next)
   tracks.update(next.flights,Date.now())
@@ -160,6 +164,7 @@ function event(message) {
 async function apply(plan, destination) {
   const next = await station.request({op:'apply',id:plan.id,revision:plan.revision})
   close()
+  scope.hold(false)
   view = {...view, page:destination??pageFor(next.config.job), full:view.full&&next.config.job==='listen', frozen:false}
   acceptSnapshot(next,true)
   if (!next.error) notify(jobs[next.config.job]+' · '+mhz(next.config.hz)+' MHz')

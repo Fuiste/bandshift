@@ -18,7 +18,7 @@ dialog .item { white-space: normal; overflow-wrap:anywhere }
 dialog input { cursor:text }
 dialog main p { overflow-wrap:anywhere }
 dialog .item span { min-width:0 }
-#notice { max-width:80%; overflow-wrap:anywhere }
+#notice { max-width:80%; overflow-wrap:anywhere; bottom:0; padding:5px 14px; min-height:var(--foot); font:13px var(--body) }
 .contact[hidden] { display:none }
 .empty { color:var(--dim); line-height:1.4; font-size:17px }
 .profile .empty { padding:.7em 0; font-size:14px }

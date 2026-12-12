@@ -2,9 +2,10 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {audioHistory} from '../audio.mjs'
 import {faxReceiver, faxWidth, integrator, lineOffset, nearPeak} from '../instruments.mjs'
-import {measure} from '../spectrum.mjs'
+import {measure,spectrum} from '../spectrum.mjs'
 import {detections, project} from '../analysis.mjs'
 import {initialView,update} from '../model.mjs'
+import {previewMemories,mergeMemories} from '../memories.mjs'
 
 test('UI navigation and plot state have no effect on station-owned tuning',()=>{
   let v=initialView
@@ -94,7 +95,6 @@ test('the signal meter follows the selected sideband, independent of a stronger 
  assert.equal(read('USB'),195*128/255-128)
  assert.equal(read('AM'),read('USB'))
 })
-import {previewMemories,mergeMemories} from '../memories.mjs'
 test('bookmark review collapses duplicate modes and preserves unchosen names',()=>{
  const station={name:'Station',hz:1000000,mode:'AM'}
  const existing=[station,{...station,name:'Other side',mode:'USB'}]
@@ -115,4 +115,17 @@ test('file parser rejections and in-use names are disclosed in the preview',()=>
  const preview=previewMemories([one],{add:[{...one,name:'shortWAVE',hz:8000000}],skipped:[{name:'X',reason:'unsupported mode'}]})
  assert.equal(preview.rows.length,0)
  assert.deepEqual(preview.skipped.map(x=>x.reason),['unsupported mode','duplicate name'])
+})
+test('a frozen plot preserves its readout while later FFT frames arrive',()=>{
+ const chart=spectrum({getContext:()=>null})
+ const s={config:{mode:'WFM',bw:150000,source:'demo'},sources:[{id:'demo',rate:2400000}]}
+ const frame=n=>({bins:new Uint8Array(2048).fill(n),peak:0})
+ chart.push(frame(80),initialView,0,s)
+ chart.hold(true)
+ chart.push(frame(90),{...initialView,frozen:true},100,s)
+ assert.equal(chart.latest.peak,80*128/255-128)
+ chart.hold(false)
+ assert.equal(chart.latest.peak,90*128/255-128)
+ chart.reset()
+ assert.equal(chart.latest,undefined)
 })
