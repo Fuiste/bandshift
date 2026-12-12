@@ -57,6 +57,15 @@ export function popup(s, dialog) {
       text('rtl_tcp · host:port','tcp',s.inputs.tcp,255)+text('SoapySDR · device arguments','soapy',s.inputs.soapy,512)+
       `<div class="chooser">${text('Raw I/Q · UC8, 2.4 MS/s','file',s.inputs.file,2048)}${btn('browse','','Browse','','outlined')}</div>`+
       frequency(s.inputs.fileHz,'fileHz'),'Save inputs'))
+    case 'preview':return modal('Audio playback',`<main>
+      <small>${esc(dialog.entry.time)} UTC · ${esc(dialog.entry.mode)}</small><h3>${esc(dialog.entry.name)}</h3>
+      <audio controls autoplay aria-label="Recording preview"></audio>
+      <p>First 60 seconds or the full recording if shorter. The live receiver is muted in this window until you close playback.</p>
+      <div class="actions">${btn('close','','Close playback','','primary')}</div></main>`)
+    case 'replay':return modal('Replay I/Q recording',`<main>
+      <small>${esc(dialog.entry.time)} UTC · ${esc(dialog.entry.mode)}</small><h3>${esc(dialog.entry.name)}</h3>
+      <p>${dialog.stopFile?'This stops the current file and finishes any recording. ':''}Set this capture as the station’s file input and loop it at the original sample rate. Input settings are saved even if you cancel the subsequent handoff.</p>
+      ${actions(btn('applyReplay','',icon('play',16,true)+(dialog.stopFile?' Stop and replay':' Use recording'),'','primary'))}</main>`)
     case 'note':return modal('Add listening note',form('note',
       `<p>${mhz(r.hz)} MHz · ${r.mode}</p>
        <label><small>Station or label</small><input name="name" required maxlength="128" value="${esc(selected(s)?.name??mhz(r.hz)+' MHz')}" autofocus></label>
@@ -89,6 +98,7 @@ export function popup(s, dialog) {
     case 'error':return modal('Station response',`<main><p>${esc(dialog.message)}</p>${actions(btn('dialog','sources','View sources','','primary'))}</main>`)
   }
 }
+
 
 
 

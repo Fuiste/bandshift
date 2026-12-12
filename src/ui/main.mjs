@@ -29,7 +29,16 @@ function selection() {
   form.querySelector('button[type="submit"]').disabled=added+replaced===0||bank.length>512
   return bank
 }
+function releasePreview() {
+  const player = find('dialog audio')
+  if (!player) return
+  player.pause()
+  URL.revokeObjectURL(player.src)
+  player.remove()
+  audio.preview(false)
+}
 function open(kind, values={}) {
+  releasePreview()
   modal = { kind, config:state.config, ...values }
   if (!dialog.open) prevFocus = document.activeElement
   dialog.innerHTML = popup(state,modal)
@@ -39,6 +48,7 @@ function open(kind, values={}) {
   if (first) { first.focus(); first.select() }
 }
 function close() {
+  releasePreview()
   modal = undefined
   if (dialog.open) dialog.close()
 }
@@ -218,6 +228,34 @@ async function action(a,v) {
       return command({op:'pin',name:v.name.trim(),hz,mode,detail:v.detail.trim()},'Note saved to logbook')
     }
     case 'pin': return pin()
+    case 'preview': {
+      const entry=s.journal.find(e=>e.id===v)
+      if (!entry) return
+      const wav=await station.request({op:'preview',id:v})
+      open('preview',{entry})
+      const player=find('dialog audio')
+      audio.preview(true)
+      player.addEventListener('error',()=>failure(Error('Could not play the saved WAV. Check the recording in its folder.')),{once:true})
+      player.src=URL.createObjectURL(new Blob([wav],{type:'audio/wav'}))
+      player.volume=audio.volume/100
+      return
+    }
+    case 'replay': {
+      const entry=s.journal.find(e=>e.id===v)
+      if (!entry) return
+      const stopFile=s.running && r.source==='file' && s.inputs.file!==entry.file
+      return open('replay',{entry,stopFile,revision:s.revision})
+    }
+    case 'applyReplay': {
+      const {entry,stopFile,revision}=modal
+      if (s.revision!==revision) throw Error('Station changed. Select this recording again.')
+      if (stopFile) acceptSnapshot(await station.request({op:'stop'}))
+      if (state.inputs.file!==entry.file) {
+        acceptSnapshot(await station.request({op:'inputs',file:entry.file,fileHz:entry.hz}))
+      }
+      const job=entry.mode==='IQ'?'hunt':entry.mode==='ADSB'?'adsb':'listen'
+      return tune({source:'file',job,mode:entry.mode,hz:entry.hz})
+    }
     case 'reveal': return station.request({op:'reveal',id:v})
     case 'recall': {
       const e=s.journal.find(e=>e.id===v)
@@ -388,6 +426,7 @@ window.addEventListener('pagehide',()=>{
   audio.close()
 },{once:true})
 dispatch('retry')
+
 
 
 

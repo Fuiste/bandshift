@@ -41,7 +41,7 @@ export function audioHistory() {
 export function monitor(report) {
   const history = audioHistory()
   const scheduled = new Set()
-  let context, output, playing = true, muted = false, volume = 64
+  let context, output, playing = true, muted = false, volume = 64, preview = false
   let next = 0, queued = 0, live = true
   const position = () => Math.max(history.first, queued - Math.round(Math.max(0, next - (context?.currentTime ?? 0)) * RATE))
 
@@ -52,7 +52,7 @@ export function monitor(report) {
     scheduled.clear()
   }
   function level() {
-    if (output) output.gain.setTargetAtTime(muted ? 0 : volume / 100, context.currentTime, 0.009)
+    if (output) output.gain.setTargetAtTime(muted || preview ? 0 : volume / 100, context.currentTime, 0.009)
   }
   function activate() {
     if (!context) {
@@ -109,6 +109,7 @@ export function monitor(report) {
       if (!playing) { silence(); live = false }
       else { activate(); feed() }
     },
+    preview(active) { preview = active; level() },
     mute() { muted = !muted; level() },
     setVolume(value) { volume = value; muted = false; level() },
     seek(seconds) {
@@ -136,3 +137,4 @@ export function monitor(report) {
     close() { silence(); context?.close() },
   }
 }
+

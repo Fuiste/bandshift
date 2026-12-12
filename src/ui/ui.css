@@ -62,3 +62,5 @@ dialog textarea { display:block; width:100%; resize:vertical; min-height:90px; b
 dialog textarea:focus-visible { outline:2px solid var(--o) }
 .log .info .meta b { white-space:pre-wrap }
 .log .columns span:last-child { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; max-height:2.5em; overflow-wrap:anywhere; white-space:normal }
+dialog audio { display:block; width:100%; margin:0 0 18px }
+.info .outlined+.outlined { margin-top:10px }
