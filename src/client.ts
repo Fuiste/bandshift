@@ -73,7 +73,7 @@ const check = Effect.fn('StationClient.check')(function* (
 const missing = (error: unknown) =>
   error instanceof Error &&
   Predicate.hasProperty(error.cause, 'code') &&
-  ['ENOENT', 'ECONNREFUSED', 'EPIPE', 'ECONNRESET', 'UND_ERR_SOCKET'].includes(String(error.cause.code))
+  ['ENOENT', 'ECONNREFUSED', 'EPIPE', 'ECONNRESET'].includes(String(error.cause.code))
 
 class Starting extends Data.TaggedError('Starting') {}
 
@@ -153,7 +153,7 @@ export const clientLayer = (
       Effect.mapError(clientError),
       Effect.map(({ key, socketPath }) =>
         Layer.effect(StationClient, makeClient(key, start)).pipe(
-          Layer.provide(NodeHttpClient.layerUndiciOptions({ connect: { socketPath } }))
+          Layer.provide(NodeHttpClient.layerNodeHttpOptions({ socketPath, keepAlive: true }))
         )
       )
     )
