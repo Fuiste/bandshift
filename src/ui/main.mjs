@@ -1,0 +1,348 @@
+import { initialView, update, listening, jobs, task, pageFor, selected, mhz, duration, spectrumKey } from './model.mjs'
+import { monitor } from './audio.mjs'
+import { frameCanvas, spectrum, tuneAt } from './spectrum.mjs'
+import { header, footer, receiver, meter, btn, esc } from './receiver.mjs'
+import { activeFlight, airspace, flightHistory, hunter, mapChart, detections, closest, burstChart } from './analysis.mjs'
+import { projects, laboratory, logbook } from './lab.mjs'
+import { popup } from './dialogs.mjs'
+
+const find = q => document.querySelector(q)
+const app = find('#console'), dialog = find('dialog'), notice = find('#notice')
+const station = window.bandshift
+const audio = monitor(message=>notify(message)), scope = spectrum(), tracks = flightHistory()
+let state, view = initialView, modal, busy = false, toast, dial, debounce, resizing, lastPage
+let baseTune, pendingHz, refreshId, prevFocus
+
+function notify(text) {
+  clearTimeout(toast)
+  notice.textContent = text
+  toast = setTimeout(()=>{ notice.textContent='' },3400)
+}
+function open(kind, values={}) {
+  modal = { kind, ...values }
+  if (!dialog.open) prevFocus = document.activeElement
+  dialog.innerHTML = popup(state,modal)
+  if (!dialog.open) dialog.showModal()
+  const first = dialog.querySelector('[autofocus]')
+  if (first) { first.focus(); first.select() }
+}
+function close() {
+  modal = undefined
+  if (dialog.open) dialog.close()
+}
+function failure(error) {
+  const message = error?.message ?? String(error)
+  if (state) open('error',{message})
+  else app.innerHTML = `<main class="idle"><section><small>Station offline</small><h1>Bandshift</h1><p>${esc(message)}</p>${btn('retry','','Reconnect','','primary')}</section></main>`
+}
+function clock() {
+  const time = find('time')
+  if (time) time.textContent = new Date().toISOString().slice(11,19)
+  const elapsed = find('#elapsed')
+  if (elapsed && state.recording) elapsed.textContent = duration(Math.max(0,(Date.now()-state.recording.started)/1000))
+  const delay = find('#delay')
+  if (delay) delay.textContent = !state.running ? 'Off' : audio.blocked ? 'Enable' : !audio.playing ? 'Paused' : audio.delay>.5 ? '−'+Math.round(audio.delay)+'s' : 'Live'
+  const seek = find('[data-field="seek"]')
+  if (seek && !seek.matches(':active')) seek.value = -audio.delay
+  const wave = find('#audio')
+  if (wave) audio.draw(...frameCanvas(wave))
+}
+function paint() {
+  refreshId = undefined
+  if (!state || document.hidden) return
+  const spectrumEl = find('#spectrum'), chart = find('#raster'), map = find('#sound')
+  if (spectrumEl) {
+    scope.draw(spectrumEl,state,view)
+    meter(app,scope.latest)
+  }
+  if (map) mapChart(map,state,view,tracks)
+  if (chart) burstChart(chart,state,view,Date.now())
+}
+function repaint() {
+  if (!refreshId) refreshId = requestAnimationFrame(paint)
+}
+function render() {
+  if (!state) return
+  const same = lastPage === view.page
+  const scroll = same ? ['.bank','.list','.entries','.info','.vessels'].map(q=>[q,find(q)?.scrollTop]) : []
+  const focus = prevFocus ?? document.activeElement
+  prevFocus = undefined
+  lastPage = view.page
+  const now = Date.now()
+  const body = [
+    ()=>receiver(state,view,audio),
+    ()=>airspace(state,view,tracks,now),
+    ()=>hunter(state,view,now),
+    ()=>laboratory(state,view,now),
+    ()=>logbook(state,view),
+  ][view.page]()
+  app.innerHTML = header(view)+body+footer(state)
+  for (const [q,y] of scroll) if (y && find(q)) find(q).scrollTop=y
+  if (same && !dialog.open && focus?.matches('button,input,select,.dial')) {
+    const match = [...app.querySelectorAll('button,input,select,.dial')].find(el=>
+      focus.dataset.a ? el.dataset.a===focus.dataset.a && el.dataset.v===focus.dataset.v :
+      focus.dataset.field ? el.dataset.field===focus.dataset.field : el.matches('.dial'))
+    match?.focus({preventScroll:true})
+  }
+  clock()
+  repaint()
+}
+
+function acceptSnapshot(next,force=false) {
+  const old = state
+  if (!old || spectrumKey(old) !== spectrumKey(next)) {
+    scope.reset()
+    audio.reset()
+    tracks.reset()
+    view = {...view, frozen:false}
+  }
+  state = next
+  if (next.config.job==='adsb') tracks.update(next.flights,Date.now())
+  if (!old) view = {...view,page:pageFor(next.config.job)}
+  if (!force && (modal || document.activeElement?.matches('input:active'))) return
+  const changed = !old || old.revision!==next.revision || old.error!==next.error || old.running!==next.running
+  const liveWorkspace = (view.page===1 && next.config.job==='adsb') || (view.page===2 && next.config.job==='hunt') || (view.page===3 && view.experiment===0 && next.running)
+  if (force || changed || liveWorkspace) render()
+  else if (find('#drops')) find('#drops').textContent=state.drops+' dropped'
+}
+function event(message) {
+  if (message.type==='status') { acceptSnapshot(message.state); return }
+  if (message.type==='error') { notify(message.message); return }
+  if (!state?.running || state.config.job!=='listen') return
+  if (message.type==='audio') audio.push(message.pcm)
+  if (message.type==='spectrum') {
+    scope.push(message,view,performance.now())
+    if (view.page===0 && !view.frozen) repaint()
+  }
+}
+
+async function apply(plan, destination) {
+  const next = await station.request({op:'apply',id:plan.id,revision:plan.revision})
+  close()
+  view = {...view, page:destination??pageFor(next.config.job), full:view.full&&next.config.job==='listen', frozen:false}
+  acceptSnapshot(next,true)
+  if (!next.error) notify(jobs[next.config.job]+' · '+mhz(next.config.hz)+' MHz')
+}
+async function tune(config,destination) {
+  const plan=await station.request({op:'plan',config})
+  if (plan.impacts.length) open('handoff',{plan,destination})
+  else await apply(plan,destination)
+}
+async function command(input,text) {
+  const next=await station.request(input)
+  close()
+  acceptSnapshot(next,true)
+  if (text) notify(text)
+}
+function addMemory(p) {
+  const bank = [p,...state.bank.filter(q=>p.hz!==q.hz||p.mode!==q.mode)]
+  return command({op:'bank',bank},'Saved to memories')
+}
+function pin() {
+  if (view.page===1) {
+    const f=activeFlight(state,view)
+    if (f) return command({op:'pin',name:f.callsign?.trim()||f.hex,hz:1090000000,mode:'ADSB',
+      detail:[f.hex,f.alt!=null?f.alt+' ft':'',f.speed!=null?f.speed+' kt':'',f.lat!=null&&f.lon!=null?f.lat.toFixed(4)+', '+f.lon.toFixed(4):''].filter(Boolean).join(' · ')},'Track logged')
+  } else {
+    const b=detections(state,view,Date.now()).selected
+    if (b) return command({op:'pin',name:'Signal '+mhz(b.hz),hz:b.hz,mode:'NFM',detail:b.snr+' dB SNR · '+b.width+' s'+(b.period?' · every '+b.period+' s':'')},'Signal logged')
+  }
+}
+async function action(a,v) {
+  const s=state,r=s?.config
+  switch(a) {
+    case 'retry': return command({op:'status'})
+    case 'close': close(); break
+    case 'dialog': return open(v)
+    case 'accept': return apply(modal.plan,modal.destination)
+    case 'rescan': acceptSnapshot(await station.request({op:'sources'})); return open('sources')
+    case 'browse': {
+      const file=await station.request({op:'browse'})
+      if (file && find('input[name="file"]')) find('input[name="file"]').value=file
+      return
+    }
+    case 'inputs': await command({op:a,...v}); return open('sources')
+    case 'center': return command({op:a,...v},'Map center saved')
+    case 'source': {
+      const config = v==='file' ? {source:v,hz:s.inputs.fileHz} : {source:v}
+      return tune(config)
+    }
+    case 'direct': return tune({direct:!r.direct})
+    case 'auto': return tune({gain:r.gain===null?32:null})
+    case 'power': return s.running ? open('stop') : tune({})
+    case 'stop': return command({op:'stop'},'Receiver released')
+    case 'return': return tune(s.previous??listening(94900000,'WFM'))
+    case 'manual': return tune(listening(v.hz,v.mode))
+    case 'adsb': return tune(task(a))
+    case 'hunt': return tune({...task(a),bw:800000,...v})
+    case 'openBurst': return tune(listening(+v,'NFM'))
+    case 'openLab': {
+      const p=projects[view.experiment]
+      return tune(listening(p.hz,p.mode),p.id===0?3:0)
+    }
+    case 'pin': return pin()
+    case 'reveal': return station.request({op:'reveal',id:v})
+    case 'recall': {
+      const e=s.journal.find(e=>e.id===v)
+      if (!e) return
+      if(e.mode==='ADSB') {
+        const f=s.flights.find(f=>f.callsign===e.name||f.hex===e.name||e.detail.includes(f.hex))
+        view={...view,page:1,flight:f?.hex??null}
+        if (!f) notify('This aircraft is no longer in the active track list')
+      } else if(e.mode==='IQ') view={...view,page:2}
+      else return tune(listening(e.hz,e.mode))
+      break
+    }
+    case 'mode': return tune({mode:v})
+    case 'bw': case 'gain': case 'squelch': case 'step': case 'hz': return tune({[a]:Number(v)})
+    case 'bookmark': {
+      const p=s.bank[v]
+      return tune(listening(p.hz,p.mode))
+    }
+    case 'memory': return addMemory(v)
+    case 'mem': {
+      const p=selected(s)
+      if (p) return command({op:'bank',bank:s.bank.filter(q=>q!==p)},'Removed from memories')
+      return open('memory')
+    }
+    case 'clip': return command({op:'clip'},'Audio saved to logbook')
+    case 'record': return command({op:'record',kind:s.recording?'stop':v||'audio'},s.recording?'Recording saved':'Recording started')
+    case 'listen':
+      if (!s.running) return tune({})
+      if (audio.blocked) audio.activate()
+      else audio.toggle()
+      break
+    case 'mute': audio.mute(); break
+    case 'volume': audio.setVolume(+v); break
+    case 'rewind': audio.seek(+v); break
+    default:
+      view=update(view,a,v)
+      if (a==='toggle' && v==='peak') scope.clearPeak()
+      if (a==='toggle' && v==='frozen') scope.hold(view.frozen)
+      close()
+  }
+  render()
+}
+// Wheel and pointer motion can exceed the radio's retune rate. Keep only the latest target.
+function queueTune(hz) {
+  if (modal) return
+  pendingHz=hz
+  clearTimeout(debounce)
+  debounce=setTimeout(commitTune,80)
+}
+function commitTune() {
+  if (modal || pendingHz==null || busy) return
+  const hz=pendingHz
+  pendingHz=undefined
+  if (hz!==state.config.hz) dispatch('hz',hz)
+}
+async function dispatch(a,v='') {
+  if (a==='stepBy') return queueTune((pendingHz??baseTune??state.config.hz)+v*state.config.step)
+  if (busy) return
+  if (a!=='hz') pendingHz=undefined
+  busy=true
+  if(a==='hz') baseTune=v
+  try { await action(a,v) }
+  catch(error) { failure(error) }
+  finally {
+    busy=false
+    baseTune=undefined
+    if(modal) pendingHz=undefined
+    else if(pendingHz!=null) commitTune()
+  }
+}
+
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button[data-a]')
+  if (b) { e.preventDefault(); dispatch(b.dataset.a,b.dataset.v); return }
+  if (e.target===dialog) {
+    const r=dialog.getBoundingClientRect()
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) dispatch('close')
+  }
+  if (e.target.id==='spectrum') dispatch('hz',tuneAt(e.target.clientWidth,e.offsetX,state,view))
+  if (e.target.id==='raster') {
+    const b=closest(state,view,Date.now(),e.target.clientWidth,e.offsetX)
+    if (b) dispatch('burst',b.hz)
+  }
+})
+dialog.addEventListener('cancel',e=>{e.preventDefault();dispatch('close')})
+dialog.addEventListener('submit',e=>{
+  e.preventDefault()
+  const fields=Object.fromEntries(new FormData(e.target))
+  const hz=Math.round(+fields.freq*1e6)
+  switch(e.target.id) {
+    case 'center': return dispatch('center',{lat:+fields.lat,lon:+fields.lon})
+    case 'inputs': return dispatch('inputs',{...fields,fileHz:Math.round(+fields.fileHz*1e6)})
+    case 'huntRange': return dispatch('hunt',{hz,bw:Math.round(+fields.span*1000)})
+    case 'memory': return dispatch('memory',{name:fields.tag.trim(),hz,mode:fields.mode})
+    case 'tune': return dispatch('manual',{hz,mode:fields.mode})
+  }
+})
+app.addEventListener('input',e=>{
+  const el=e.target
+  if (el.type!=='range') return
+  if (el.dataset.field==='volume') audio.setVolume(+el.value)
+  el.style.setProperty('--level',100*(+el.value-+el.min)/(+(el.max||100)-+el.min)+'%')
+  const label=el.nextElementSibling
+  if(label?.tagName==='OUTPUT') label.textContent=el.value+' '+label.textContent.split(' ').at(-1)
+})
+app.addEventListener('change',e=>{
+  const el=e.target, f=el.dataset.field
+  if(f) dispatch(f==='seek'?'rewind':f,f==='seek'?-el.value:el.value)
+})
+app.addEventListener('wheel',e=>{
+  if(e.target.closest('.dial')||e.target.id==='spectrum') {
+    e.preventDefault()
+    dispatch('stepBy',-Math.sign(e.deltaY))
+  }
+},{passive:false})
+app.addEventListener('pointerdown',e=>{
+  if(e.target.closest('.dial')) {
+    e.preventDefault()
+    dial={from:e.clientY,hz:state.config.hz}
+    app.setPointerCapture(e.pointerId)
+  }
+})
+app.addEventListener('pointermove',e=>{
+  if(dial && !modal) queueTune(dial.hz+Math.round((dial.from-e.clientY)/9)*state.config.step)
+  const cross=find('.cursor'),el=e.target
+  if(!cross) return
+  cross.style.display=el.id==='spectrum'?'block':'none'
+  if(el.id==='spectrum') {
+    cross.style.left=e.offsetX+'px'
+    cross.innerHTML='<span style="left:'+(e.offsetX>el.clientWidth-150?-132:8)+'px">'+mhz(tuneAt(el.clientWidth,e.offsetX,state,view))+' MHz</span>'
+  }
+})
+app.addEventListener('pointerleave',()=>{ if(find('.cursor')) find('.cursor').style.display='none' })
+app.addEventListener('lostpointercapture',()=>{dial=null})
+document.addEventListener('keydown',e=>{
+  if(modal||!state) return
+  const k=e.key.toLowerCase()
+  const run=(a,v)=>{e.preventDefault();dispatch(a,v)}
+  if(k==='k'&&(e.ctrlKey||e.metaKey)) return run('dialog','command')
+  if(e.ctrlKey||e.altKey||e.metaKey||e.target.matches('select,input')) return
+  if(k==='?') return run('dialog','shortcuts')
+  if(/^[1-5]$/.test(k)) return run('page',+k-1)
+  if(k==='escape'&&view.full) return run('toggle','full')
+  if(state.config.job!=='listen'||view.page!==0) return
+  if(k==='f') run('dialog','tune')
+  if(k==='p'&&state.running) run('toggle','frozen')
+  if(k==='r'&&!e.repeat&&state.running) run('record')
+  if(k==='m') run('mute')
+  if(k===' '&&!e.target.matches('button:focus-visible')) run('listen')
+  if(['arrowright','arrowup','arrowleft','arrowdown'].includes(k)) run('stepBy',['arrowright','arrowup'].includes(k)?1:-1)
+})
+window.addEventListener('resize',()=>{
+  clearTimeout(resizing)
+  resizing=setTimeout(repaint,80)
+})
+document.addEventListener('visibilitychange',repaint)
+document.fonts.ready.then(repaint)
+const timer = setInterval(clock,200)
+const unsubscribe = station.subscribe(event)
+window.addEventListener('pagehide',()=>{
+  clearInterval(timer)
+  unsubscribe()
+  audio.close()
+},{once:true})
+dispatch('retry')
