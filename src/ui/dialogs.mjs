@@ -50,10 +50,11 @@ export function popup(s, dialog) {
         <small>${esc(src.type)} / ${esc(src.driver)} / ${src.rate/1e6} MS/s${src.available?'':' · unavailable'}</small></span>`+icon(src.id===r.source?'check':'right'),
         src.name,'item '+(src.id===r.source?'selected':''),!src.available||src.id===r.source&&s.running)).join('')+
       (r.source.startsWith('rtl:')?btn('direct','','Direct Q sampling <kbd>'+(r.direct?'On':'Off')+'</kbd>','','item',r.hz<24000000||r.hz>28800000):'')+
-      btn('dialog','inputs','Configure network, SoapySDR or file '+icon('right',16),'','item')+
+      btn('dialog','inputs','Configure network, SBS flights, SoapySDR or file '+icon('right',16),'','item')+
       `<main><small>${esc(s.error??(s.running?'Active · '+jobs[r.job]:'Selecting an input starts the receiver'))}</small>
         <div class="actions">${btn('rescan','',icon('restore',15)+' Rescan','','outlined')}${btn('power','',s.running?'Stop receiver':'Start receiver','','primary')}</div></main>`)
     case 'inputs':return modal('Input settings',form('inputs',
+      text('Independent SBS flight feed · blank to disable','sbs',s.inputs.sbs??'',255).replace('name="sbs"','name="sbs" placeholder="127.0.0.1:30003"')+
       text('rtl_tcp · host:port','tcp',s.inputs.tcp,255)+text('SoapySDR · device arguments','soapy',s.inputs.soapy,512)+
       `<div class="chooser">${text('Raw I/Q · UC8, 2.4 MS/s','file',s.inputs.file,2048)}${btn('browse','','Browse','','outlined')}</div>`+
       frequency(s.inputs.fileHz,'fileHz'),'Save inputs'))

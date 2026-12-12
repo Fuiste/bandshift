@@ -1,4 +1,4 @@
-import { jobs, pageFor, mhz, fmt, clamp, comma, display, pad } from './model.mjs'
+import { jobs, mhz, fmt, clamp, comma, display, pad } from './model.mjs'
 import { btn, dot, esc, meta, range, unit } from './receiver.mjs'
 import { frameCanvas, line, orange, ivory, steel } from './spectrum.mjs'
 
@@ -11,6 +11,10 @@ export const activeFlight = (s, v) => s.flights.find(f=>f.hex===v.flight) ?? s.f
 export const activeEntry = (s,v) => s.journal.find(e=>e.id===v.entry) ?? s.journal[0]
 const stamp = (s, job) => {
   const active = s.running && s.config.job === job
+  if (job==='adsb' && s.inputs.sbs) {
+    const online=s.feed==='connected'
+    return `<small class="stamp">${online?dot:''} SBS ${esc(s.feed??'offline')}${active&&s.config.source!=='demo'?' + local':''}</small>`
+  }
   const status = !active ? 'Standby' : s.config.source === 'demo' ? 'Simulation' : s.config.source === 'file' ? 'File replay' : 'Active'
   return `<small class="stamp">${active?dot:''} ${status}</small>`
 }
@@ -19,6 +23,7 @@ function control(s, job) {
     if (s.previous) return btn('return','',icon('restore',16)+' Restore '+mhz(s.previous.hz)+' MHz','Stop task and restore receiver','outlined')
     return btn('power','',icon('stop',14,true)+' Stop '+jobs[job],'','outlined')
   }
+  if (job==='adsb' && s.inputs.sbs) return btn('dialog','inputs',icon('config',16)+' Flight feed','Configure independent SBS feed','outlined')
   return btn(job,'',icon('play',14,true)+(job === 'adsb' ? 'Start ADS-B' : 'Start hunt'),'','primary')
 }
 function spark(points, start, end, pulse = false) {
@@ -62,7 +67,7 @@ function contact(f, selected) {
 function flightFacts(f, trail, now) {
   const points = trail.filter(p=>Number.isFinite(p.alt)).map(p=>[p.seen,p.alt])
   return `<div class="paper ident"><div class="section"><small>Mode S &nbsp;/&nbsp; ${esc(f.hex)}</small>${btn('pin','',icon('pin',17),'Log track')}</div>
-    <h1>${esc(ident(f))}</h1><span>${located(f)?'Position':'No fix'} · ${age(f.seen,now)}s ago</span>
+    <h1>${esc(ident(f))}</h1><span>${f.origin==='sbs'?'SBS':'Local'} · ${located(f)?'Fix':'No fix'} · ${age(f.seen,now)}s ago</span>
     <svg aria-hidden="true" class="jet" viewBox="-18 -18 36 36"><path d="${jet}"/><path d="M0-14V14M-12 4L0-2 12 4M-5 14L0 12 5 14" fill="none" stroke="#eeeade" stroke-width=".25"/><path d="M-7-2h2v5h-2zm12 0h2v5H5z"/></svg>
   </div>
   <section class="telemetry"><div class="facts">${meta('Altitude',unit(comma(f.alt),'ft'))}${meta('Speed',unit(display(f.speed),'kt'))}${meta('Track',deg(f.track))}${meta('Vertical',unit((f.roc>0?'+':'')+display(f.roc),'ft/min'))}</div>
@@ -74,7 +79,9 @@ export function airspace(s, v, tracks, now) {
   const f = activeFlight(s,v), active = s.running && s.config.job === 'adsb'
   const { lat, lon } = s.center
   const region = soundArea(lat,lon) ? 'Puget Sound &nbsp;/&nbsp; WA <small>USGS · illustrative relief</small>' : 'Local range plot'
-  const intro = empty(active?'Listening':'Standby','Mode S / 1090 MHz', active
+  const intro = s.inputs.sbs ? empty(s.feed==='connected'?'Listening':(s.feed??'offline'),'Independent SBS feed',
+    s.feed==='connected'?'Waiting for the first aircraft report. This feed works alongside your receiver.':'Check the SBS host and port under Flight feed. The station will retry without retuning your radio.') :
+    empty(active?'Listening':'Standby','Mode S / 1090 MHz', active
     ? 'Waiting for a valid aircraft report. Position fixes can take longer than identification.'
     : 'Start ADS-B to decode aircraft. Opening this map leaves the active receiver unchanged.')
   const items = s.flights.map(a=>btn('flight',a.hex,`<span style="transform:rotate(${a.track??0}deg)">${Number.isFinite(a.track)?icon('plane',16,true):'○'}</span><strong>${esc(ident(a))}</strong><b>${comma(a.alt)}</b><b>${display(a.speed)}</b>`,'Select '+ident(a),'item '+(a===f?'selected':''))).join('')
@@ -145,9 +152,11 @@ export function mapChart(el,s,v,tracks) {
     c.textAlign='left'
     c.fillText(id,x+7,y+5)
   }
-  const visible=s.flights.filter(located)
-  el.parentNode.querySelectorAll('.contact').forEach((button,i)=>{
-    const f=visible[i], [x,y]=point(f.lat,f.lon)
+  const visible=new Map(s.flights.filter(located).map(f=>[f.hex,f]))
+  el.parentNode.querySelectorAll('.contact').forEach(button=>{
+    const f=visible.get(button.dataset.v)
+    if (!f) { button.hidden=true; return }
+    const [x,y]=point(f.lat,f.lon)
     button.style.left=x+'px'
     button.style.top=y+'px'
     button.classList.toggle('west',x>w-110)
@@ -257,3 +266,61 @@ export function burstChart(el,s,v,now) {
   })
 }
 
+
+// The station can reorder contacts on each observation. Keep existing targets
+// in place, including during pointerdown. New contacts append and expired ones leave.
+function reconcileButtons(container,desired,selector) {
+  const current=new Map([...container.querySelectorAll(selector)].map(node=>[node.dataset.v,node]))
+  for(const fresh of desired.querySelectorAll(selector)) {
+    const button=current.get(fresh.dataset.v)
+    if(!button) {
+      container.append(fresh)
+      continue
+    }
+    current.delete(fresh.dataset.v)
+    for(const attr of ['aria-label','title','class']) {
+      const value=fresh.getAttribute(attr)
+      if(value!==null && button.getAttribute(attr)!==value) button.setAttribute(attr,value)
+    }
+    if(!button.isEqualNode(fresh)) {
+      for(let i=0;i<fresh.children.length;i++) {
+        const before=button.children[i], after=fresh.children[i]
+        if(before?.isEqualNode(after))continue
+        if(before&&before.tagName===after.tagName) {
+          before.style.cssText=after.style.cssText
+          if(before.innerHTML!==after.innerHTML) before.innerHTML=after.innerHTML
+        } else if(before) before.replaceWith(after.cloneNode(true))
+        else button.append(after.cloneNode(true))
+      }
+    }
+  }
+  for(const obsolete of current.values()) obsolete.remove()
+}
+
+export function refreshAnalysis(root,s,v,tracks,now) {
+  const next=document.createElement('template')
+  next.innerHTML=v.page===1?airspace(s,v,tracks,now):hunter(s,v,now)
+  const desired=next.content
+  reconcileButtons(root.querySelector('.list'),desired.querySelector('.list'),'.item')
+  if (v.page===1) reconcileButtons(root.querySelector('.map'),desired.querySelector('.map'),'.contact')
+  const replaceContent=selector=>{
+    const old=root.querySelector(selector),fresh=desired.querySelector(selector)
+    if(old&&fresh&&!old.isEqualNode(fresh)) old.replaceWith(fresh)
+  }
+  replaceContent('.stamp')
+  replaceContent('.inspector>.section')
+  replaceContent('.filter>small')
+  const ident=root.querySelector('.ident'), fresh=desired.querySelector('.ident')
+  if(!!ident.querySelector('.section')!==!!fresh.querySelector('.section')){
+    replaceContent('.ident')
+    replaceContent('.telemetry')
+  }else{
+    replaceContent('.ident small')
+    replaceContent('.ident h1')
+    replaceContent('.ident>span')
+    replaceContent('.facts')
+    replaceContent('.profile')
+    const tune=root.querySelector('[data-a="openBurst"]')
+    if(tune) tune.dataset.v=desired.querySelector('[data-a="openBurst"]').dataset.v
+  }
+}

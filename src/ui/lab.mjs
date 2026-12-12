@@ -47,7 +47,7 @@ export function laboratory(s,v,now,desk) {
     <div class="deck">${projects.map(q=>btn('experiment',q.id,`<small>Fig. ${pad(q.id+1)} <b>${q.code}</b></small>${plate(q.id)}<h3>${q.name}</h3><p>${q.goal}</p>`,q.name,'tile '+(p.id===q.id?'chosen':''))).join('')}</div></article>`
   return `<main class="split lab">${instrument?desk.panel():deck}
     <aside class="info"><div class="paper ident"><small>Experiment &nbsp;/&nbsp; ${pad(p.id+1)}</small><h1>${p.code}</h1><span>${p.name}</span></div>
-    <section>${tools}<h2>Field notes</h2><p>${p.steps}</p>
+    <section>${tools?'<div id="reports">'+tools+'</div>':''}<h2>Field notes</h2><p>${p.steps}</p>
     ${meta('Starting point',mhz(p.hz)+' MHz')}${meta('Antenna',p.antenna)}${meta('Result',p.result)}
     ${instrument?'<p class="fine">'+notes[p.id]+'</p>':''}
     ${matched&&desk.active&&!instrument?btn('instrument','',icon('scope')+' Open instrument','','outlined'):''}
@@ -71,3 +71,12 @@ export function logbook(s,v) {
 }
 
 
+
+export function refreshReports(s,v,now) {
+  const list=document.querySelector('#reports')
+  if(!list) return
+  const scroll=list.querySelector('.vessels')?.scrollTop
+  list.innerHTML=v.experiment===0?vesselList(s.vessels??[],now):sensorList(s.sensors??[],now)
+  const scroller=list.querySelector('.vessels')
+  if(scroll&&scroller) scroller.scrollTop=scroll
+}

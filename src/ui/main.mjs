@@ -2,8 +2,8 @@ import { initialView, update, listening, jobs, task, pageFor, selected, mhz, dur
 import { monitor } from './audio.mjs'
 import { frameCanvas, spectrum, tuneAt } from './spectrum.mjs'
 import { header, footer, receiver, meter, btn, esc } from './receiver.mjs'
-import { activeFlight, airspace, flightHistory, hunter, mapChart, detections, closest, burstChart } from './analysis.mjs'
-import { projects, laboratory, logbook } from './lab.mjs'
+import { activeFlight, airspace, flightHistory, hunter, mapChart, detections, closest, burstChart, refreshAnalysis } from './analysis.mjs'
+import { projects, laboratory, logbook, refreshReports } from './lab.mjs'
 import { fieldDesk } from './field.mjs'
 import { previewMemories, mergeMemories } from './memories.mjs'
 import { popup } from './dialogs.mjs'
@@ -58,7 +58,7 @@ function failure(error) {
   else app.innerHTML = `<main class="idle"><section><small>Station offline</small><h1>Bandshift</h1><p>${esc(message)}</p>${btn('retry','','Reconnect','','primary')}</section></main>`
 }
 function clock() {
-  if (find('#field') && !document.hidden) desk.draw(find('#field'),find('#feedback'),Date.now())
+  if (find('#field')) desk.draw(find('#field'),find('#feedback'),Date.now())
   const time = find('time')
   if (time) time.textContent = new Date().toISOString().slice(11,19)
   const elapsed = find('#elapsed')
@@ -72,7 +72,7 @@ function clock() {
 }
 function paint() {
   refreshId = undefined
-  if (!state || document.hidden) return
+  if (!state) return
   const spectrumEl = find('#spectrum'), chart = find('#raster'), map = find('#sound')
   if (spectrumEl) {
     scope.draw(spectrumEl,state,view)
@@ -121,17 +121,33 @@ function acceptSnapshot(next,force=false) {
   }
   state = next
   desk.configure(next)
-  if (next.config.job==='adsb') tracks.update(next.flights,Date.now())
+  tracks.update(next.flights,Date.now())
+  if(!next.flights.some(f=>f.hex===view.flight)) view={...view,flight:next.flights[0]?.hex??null}
   if (!old) view = {...view,page:pageFor(next.config.job)}
   if (!force && (modal || document.activeElement?.matches('input:active'))) return
   const changed = !old || old.revision!==next.revision || old.error!==next.error || old.running!==next.running
-  const liveWorkspace = (view.page===1 && next.config.job==='adsb') || (view.page===2 && next.config.job==='hunt') || (view.page===3 && [0,3].includes(view.experiment) && next.running)
-  if (force || changed || liveWorkspace) render()
-  else if (find('#drops')) find('#drops').textContent=state.drops+' dropped'
+  if (force || changed) return render()
+  if (find('#drops')) find('#drops').textContent=state.drops+' dropped'
+  if(view.page===1 || view.page===2) {
+    refreshAnalysis(app,state,view,tracks,Date.now())
+    repaint()
+  }
+  if(view.page===3) refreshReports(state,view,Date.now())
 }
 function event(message) {
   if (message.type==='status') { acceptSnapshot(message.state); return }
-  if (message.type==='error') { notify(message.message); return }
+  if (message.type==='error') {
+    if(message.message==='Station disconnected') {
+      close()
+      clearTimeout(debounce)
+      pendingHz=undefined
+      state=undefined
+      audio.reset()
+      scope.reset()
+      failure(Error('Connection lost. Reconnect to check the receiver and any ongoing recording.'))
+    } else notify(message.message)
+    return
+  }
   if (!state?.running || state.config.job!=='listen') return
   desk.accept(message,Date.now())
   if (message.type==='audio') audio.push(message.pcm)
@@ -196,7 +212,7 @@ async function action(a,v) {
       if (file && find('input[name="file"]')) find('input[name="file"]').value=file
       return
     }
-    case 'inputs': await command({op:a,...v}); return open('sources')
+    case 'inputs': await command({op:a,...v},'Input settings saved'); return view.page===1?undefined:open('sources')
     case 'center': return command({op:a,...v},'Map center saved')
     case 'source': {
       const config = v==='file' ? {source:v,hz:s.inputs.fileHz} : {source:v}
