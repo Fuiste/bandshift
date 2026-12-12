@@ -30,7 +30,7 @@ function selection() {
   return bank
 }
 function open(kind, values={}) {
-  modal = { kind, ...values }
+  modal = { kind, config:state.config, ...values }
   if (!dialog.open) prevFocus = document.activeElement
   dialog.innerHTML = popup(state,modal)
   if (!dialog.open) dialog.showModal()
@@ -212,6 +212,11 @@ async function action(a,v) {
       view={...view,instrument:true}
       return tune(listening(p.hz,p.mode),p.id===5?0:3)
     }
+    case 'note': {
+      const {hz,mode}=modal.config
+      view={...view,entry:null}
+      return command({op:'pin',name:v.name.trim(),hz,mode,detail:v.detail.trim()},'Note saved to logbook')
+    }
     case 'pin': return pin()
     case 'reveal': return station.request({op:'reveal',id:v})
     case 'recall': {
@@ -304,6 +309,7 @@ dialog.addEventListener('submit',e=>{
   const fields=Object.fromEntries(new FormData(e.target))
   const hz=Math.round(+fields.freq*1e6)
   switch(e.target.id) {
+    case 'note': return dispatch('note',fields)
     case 'import': return dispatch('merge')
     case 'center': return dispatch('center',{lat:+fields.lat,lon:+fields.lon})
     case 'inputs': return dispatch('inputs',{...fields,fileHz:Math.round(+fields.fileHz*1e6)})
@@ -360,6 +366,7 @@ document.addEventListener('keydown',e=>{
   if(/^[1-5]$/.test(k)) return run('page',+k-1)
   if(k==='escape'&&view.full) return run('toggle','full')
   if(state.config.job!=='listen'||view.page!==0) return
+  if(k==='l') run('dialog','note')
   if(k==='f') run('dialog','tune')
   if(k==='p'&&state.running) run('toggle','frozen')
   if(k==='r'&&!e.repeat&&state.running) run('record')
@@ -381,6 +388,7 @@ window.addEventListener('pagehide',()=>{
   audio.close()
 },{once:true})
 dispatch('retry')
+
 
 
 

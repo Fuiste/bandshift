@@ -1,4 +1,4 @@
-import { pages, modes, jobs, source, mhz } from './model.mjs'
+import { pages, modes, jobs, source, mhz, selected } from './model.mjs'
 import { btn, esc } from './receiver.mjs'
 
 const actions = body => '<div class="actions">'+btn('close','','Cancel','','subtle')+body+'</div>'
@@ -57,6 +57,11 @@ export function popup(s, dialog) {
       text('rtl_tcp · host:port','tcp',s.inputs.tcp,255)+text('SoapySDR · device arguments','soapy',s.inputs.soapy,512)+
       `<div class="chooser">${text('Raw I/Q · UC8, 2.4 MS/s','file',s.inputs.file,2048)}${btn('browse','','Browse','','outlined')}</div>`+
       frequency(s.inputs.fileHz,'fileHz'),'Save inputs'))
+    case 'note':return modal('Add listening note',form('note',
+      `<p>${mhz(r.hz)} MHz · ${r.mode}</p>
+       <label><small>Station or label</small><input name="name" required maxlength="128" value="${esc(selected(s)?.name??mhz(r.hz)+' MHz')}" autofocus></label>
+       <label><small>Observation</small><textarea name="detail" required maxlength="512" rows="5" placeholder="Signal, station ID, antenna or other notes"></textarea></label>`,
+      'Save note'))
     case 'center':return modal('Map center',form('center',
       `<label><small>Latitude / ° north</small><input name="lat" type="number" step="any" min="-85" max="85" value="${s.center.lat}" required autofocus></label>
        <label><small>Longitude / ° east</small><input name="lon" type="number" step="any" min="-180" max="180" value="${s.center.lon}" required></label>
@@ -67,6 +72,7 @@ export function popup(s, dialog) {
     case 'command':return modal('Commands',pages.map((page,i)=>btn('page',i,`<strong>${page}</strong><kbd>${i+1}</kbd>`,'Open '+page,'item')).join('')+
       btn('dialog','tune','Tune frequency <kbd>F</kbd>','','item')+
       btn('dialog','sources','Select input source '+icon('right',16),'','item')+
+      btn('dialog','note','Add listening note <kbd>L</kbd>','','item',r.job!=='listen')+
       btn('import','','Import SDR++ bookmarks '+icon('right',16),'','item')+
       btn('dialog','center','Set map center '+icon('right',16),'','item')+
       (s.recording?btn('record','', 'Stop '+s.recording.kind+' recording','','item'):btn('dialog','iq','Record raw I/Q',r.source==='demo'?'Raw I/Q requires a radio or file input':'','item',!s.running || r.source==='demo'))+
@@ -83,6 +89,7 @@ export function popup(s, dialog) {
     case 'error':return modal('Station response',`<main><p>${esc(dialog.message)}</p>${actions(btn('dialog','sources','View sources','','primary'))}</main>`)
   }
 }
+
 
 
 

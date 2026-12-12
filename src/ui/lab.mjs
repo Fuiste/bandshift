@@ -26,7 +26,7 @@ function sensorList(sensors,now) {
     <small>${esc(v.protocol)} · ${Math.max(0,Math.round((now-v.seen)/1000))}s</small>
     <div>${v.humidity!=null?display(v.humidity)+'% RH':'No humidity reading'}</div></li>`).join('')
   return `<h2>${icon('radio')} Sensors <em>${pad(sensors.length)}</em></h2>
-    ${items?'<ul class="vessels">'+items+'</ul>':'<p class="fine">Waiting for a supported sensor report on 433.92 MHz.</p>'}`
+    ${items?'<ul class="vessels">'+items+'</ul>':'<p class="fine">Waiting for an AcuRite 00592TXR report on 433.92 MHz.</p>'}`
 }
 const notes=[
   '',
@@ -62,9 +62,10 @@ export function logbook(s,v) {
     <section>${meta('Mode',esc(e.mode))}${meta('Details',esc(e.detail))}
     ${e.file ? btn('reveal',e.id,icon('arrow')+' Show recording in folder','','outlined') : ''}
     ${btn('recall',e.id,icon('arrow')+action,'','primary')}</section>` :
-    '<div class="paper ident"><small>Station history</small><h1>Logbook</h1></div><section><p>Save a recording, pin a track or mark a signal to keep it here.</p></section>'
-  return `<main class="split log"><article class="workspace"><div class="bar"><h2>${icon('log',20)} Logbook</h2><small>${pad(s.journal.length)} entries</small><div class="spacer"></div><small>Station · UTC</small></div>
+    '<div class="paper ident"><small>Station history</small><h1>Logbook</h1></div><section><p>Add a listening note, save a recording, pin a track or mark a signal to keep it here.</p></section>'
+  return `<main class="split log"><article class="workspace"><div class="bar"><h2>${icon('log',20)} Logbook</h2><small>${pad(s.journal.length)} entries</small><div class="spacer"></div><small class="optional">Station · UTC</small>${btn('dialog','note',icon('plus',16)+' Add note','Add listening note','outlined',s.config.job!=='listen')}</div>
     <section class="entries"><div class="columns"><span>Time</span><span>Name</span><span>Type</span><span>MHz</span><span>Details</span></div>${rows}</section></article>
     <aside class="info">${details}</aside></main>`
 }
+
 

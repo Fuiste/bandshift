@@ -58,3 +58,7 @@ dialog .item span { min-width:0 }
 .merge-list .prior { color:var(--active) }
 .merge-controls { display:flex; gap:14px; color:var(--paper); margin-bottom:17px }
 #merge-count { color:var(--active) }
+dialog textarea { display:block; width:100%; resize:vertical; min-height:90px; background:var(--void); border:1px solid #6d7983; padding:10px; color:var(--paper); font:16px var(--body) }
+dialog textarea:focus-visible { outline:2px solid var(--o) }
+.log .info .meta b { white-space:pre-wrap }
+.log .columns span:last-child { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; max-height:2.5em; overflow-wrap:anywhere; white-space:normal }
