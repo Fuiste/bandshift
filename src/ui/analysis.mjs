@@ -118,7 +118,16 @@ function flightFacts(f, trail, now) {
 const empty = (title, caption, text) =>
   `<div class="paper ident"><small>${caption}</small><h1>${title}</h1></div><section class="telemetry empty">${text}</section>`
 const soundArea = (lat, lon) => Math.abs(lat - 47.57) < 0.71 && Math.abs(lon + 122.38) < 0.74
-export function airspace(s, v, tracks, now) {
+function flightRow(a, selected) {
+  return btn(
+    'flight',
+    a.hex,
+    `<span style="transform:rotate(${a.track ?? 0}deg)">${Number.isFinite(a.track) ? icon('plane', 16, true) : '○'}</span><strong>${esc(ident(a))}</strong><b>${comma(a.alt)}</b><b>${display(a.speed)}</b>`,
+    'Select ' + ident(a),
+    'item ' + (selected ? 'selected' : '')
+  )
+}
+export function airspace(s, v, tracks, now, traffic = s.flights) {
   const f = activeFlight(s, v),
     active = s.running && s.config.job === 'adsb'
   const { lat, lon } = s.center
@@ -140,20 +149,10 @@ export function airspace(s, v, tracks, now) {
           ? 'Waiting for a valid aircraft report. Position fixes can take longer than identification.'
           : 'Start ADS-B to decode aircraft. Opening this map leaves the active receiver unchanged.'
       )
-  const items = s.flights
-    .map((a) =>
-      btn(
-        'flight',
-        a.hex,
-        `<span style="transform:rotate(${a.track ?? 0}deg)">${Number.isFinite(a.track) ? icon('plane', 16, true) : '○'}</span><strong>${esc(ident(a))}</strong><b>${comma(a.alt)}</b><b>${display(a.speed)}</b>`,
-        'Select ' + ident(a),
-        'item ' + (a === f ? 'selected' : '')
-      )
-    )
-    .join('')
+  const items = traffic.map((a) => flightRow(a, a === f)).join('')
   return `<main class="split flight"><article class="workspace">
     <div class="bar"><h2>${icon('plane', 20)}Airspace</h2>${stamp(s, 'adsb')}<div class="spacer"></div>${s.inputs.sbs && s.config.source !== 'demo' ? btn('dialog', 'inputs', icon('config', 16), 'Configure independent SBS feed', 'outlined') : '<small class="optional">1090 MHz</small>'}${control(s, 'adsb')}</div>
-    <div class="map"><img class="terrain" src="./puget.webp" width="1000" height="1400" draggable="false" alt=""><canvas id="sound"></canvas>${s.flights
+    <div class="map"><img class="terrain" src="./puget.webp" width="1000" height="1400" draggable="false" alt=""><canvas id="sound"></canvas>${traffic
       .filter(located)
       .map((a) => contact(a, a === f))
       .join('')}
@@ -314,13 +313,70 @@ function reconcileButtons(container, desired, selector) {
   for (const obsolete of current.values()) obsolete.remove()
 }
 
+// A contact can gain or lose a fix independently of its list row. Keep both
+// buttons stable across changes in position and sort order.
+function refreshTraffic(root, flights, selected) {
+  const rows = root.querySelector('.list'),
+    map = root.querySelector('.map')
+  const indexed = (box, selector) =>
+    new Map(Array.from(box.querySelectorAll(selector), (b) => [b.dataset.v, b]))
+  const buttons = indexed(rows, '.item'),
+    contacts = indexed(map, '.contact')
+  const setText = (el, text) => {
+    if (el.textContent !== text) el.textContent = text
+  }
+  for (const f of flights) {
+    const current = f === selected
+    const row = buttons.get(f.hex)
+    if (!row) rows.insertAdjacentHTML('beforeend', flightRow(f, current))
+    else {
+      buttons.delete(f.hex)
+      row.classList.toggle('selected', current)
+      const [direction, call, alt, speed] = row.children
+      if (call.textContent !== ident(f)) {
+        call.textContent = ident(f)
+        row.setAttribute('aria-label', (row.title = 'Select ' + ident(f)))
+      }
+      if (!!direction.firstElementChild !== Number.isFinite(f.track))
+        direction.innerHTML = Number.isFinite(f.track) ? icon('plane', 16, true) : '○'
+      direction.style.transform = 'rotate(' + (f.track ?? 0) + 'deg)'
+      setText(alt, String(comma(f.alt)))
+      setText(speed, String(display(f.speed)))
+    }
+    if (!located(f)) continue
+    const target = contacts.get(f.hex)
+    if (!target) map.insertAdjacentHTML('beforeend', contact(f, current))
+    else {
+      contacts.delete(f.hex)
+      const tracked = target.classList.contains('tracked')
+      const shape = target.firstElementChild
+      if (
+        current ||
+        tracked ||
+        target.title !== 'Inspect ' + ident(f) ||
+        (shape.firstElementChild.localName === 'path') !== Number.isFinite(f.track)
+      ) {
+        const tmpl = document.createElement('template')
+        tmpl.innerHTML = contact(f, current)
+        const fresh = tmpl.content.firstElementChild
+        target.classList.toggle('tracked', current)
+        target.setAttribute('aria-label', (target.title = fresh.title))
+        if (!target.lastElementChild.isEqualNode(fresh.lastElementChild))
+          target.lastElementChild.replaceWith(fresh.lastElementChild)
+        if (!shape.isEqualNode(fresh.firstElementChild)) shape.replaceWith(fresh.firstElementChild)
+      } else shape.style.setProperty('--track', (f.track ?? 0) + 'deg')
+    }
+  }
+  for (const b of buttons.values()) b.remove()
+  for (const b of contacts.values()) b.remove()
+}
+
 export function refreshAnalysis(root, s, v, tracks, now) {
   const next = document.createElement('template')
-  next.innerHTML = v.page === 1 ? airspace(s, v, tracks, now) : hunter(s, v, now)
+  next.innerHTML = v.page === 1 ? airspace(s, v, tracks, now, []) : hunter(s, v, now)
   const desired = next.content
-  reconcileButtons(root.querySelector('.list'), desired.querySelector('.list'), '.item')
-  if (v.page === 1)
-    reconcileButtons(root.querySelector('.map'), desired.querySelector('.map'), '.contact')
+  if (v.page === 1) refreshTraffic(root, s.flights, activeFlight(s, v))
+  else reconcileButtons(root.querySelector('.list'), desired.querySelector('.list'), '.item')
   const replaceContent = (selector) => {
     const old = root.querySelector(selector),
       fresh = desired.querySelector(selector)

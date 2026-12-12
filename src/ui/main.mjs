@@ -480,6 +480,10 @@ async function action(a, v) {
       break
     default:
       view = update(view, a, v)
+      if (view.page === 1 && !modal && a === 'flight') {
+        refreshAnalysis(app, state, view, tracks, Date.now())
+        return repaint()
+      }
       if (view.page === 1 && !modal && (a === 'mapZoom' || (a === 'toggle' && v === 'rings'))) {
         const [plus, minus] = app.querySelectorAll('[data-a="mapZoom"]')
         plus.disabled = view.mapZoom >= 4
