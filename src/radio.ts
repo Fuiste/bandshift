@@ -110,25 +110,36 @@ export type Link = Readonly<{
 }>
 type Deliver = (event: Sample) => void
 export const reason = (e: unknown) => (e instanceof Error ? e.message : String(e))
-async function fileFeed(file: string, dest: Writable, signal: AbortSignal) {
+function replaySize(file: string) {
   const stat = statSync(file)
-  if (!stat.isFile() || stat.size < 8192 || stat.size % 2)
+  if (!stat.isFile() || stat.size % 2)
     throw Error('Expected interleaved unsigned 8-bit complex I/Q at 2.4 MS/s.')
-  let bytes = 0,
+  // The worker emits one spectrum frame per 50 ms of complex samples.
+  if (stat.size < (2 * rate) / 20)
+    throw Error(
+      'Replay too short for a spectrum frame. Provide at least 240,000 bytes (50 ms at 2.4 MS/s).'
+    )
+  return stat.size
+}
+async function fileFeed(file: string, size: number, dest: Writable, signal: AbortSignal) {
+  let total = 0,
+    bytes = 0,
     origin = performance.now()
-  while (!signal.aborted) {
-    for await (const data of createReadStream(file, { highWaterMark: 96000, signal })) {
-      if (signal.aborted) return
-      if (!dest.write(data)) await once(dest, 'drain', { signal })
-      bytes += data.length
-      const wait = origin + (bytes * 500) / rate - performance.now()
-      if (wait > 0) await delay(wait, null, { signal })
-      if (wait < -250) {
-        origin = performance.now()
-        bytes = 0
-      }
+  // A capture boundary is a discontinuity. Never wrap the decoder's state
+  // across EOF, and ignore any new samples appended while replaying.
+  for await (const data of createReadStream(file, { highWaterMark: 96000, end: size - 1, signal })) {
+    if (signal.aborted) return
+    if (!dest.write(data)) await once(dest, 'drain', { signal })
+    total += data.length
+    bytes += data.length
+    const wait = origin + (bytes * 500) / rate - performance.now()
+    if (wait > 0) await delay(wait, null, { signal })
+    if (wait < -250) {
+      origin = performance.now()
+      bytes = 0
     }
   }
+  if (total !== size) throw Error('Replay file was truncated during playback.')
 }
 export const tcpAddress = (addr: string) => {
   const m = /^([a-z0-9.-]+):(\d{1,5})$/i.exec(addr)
@@ -185,6 +196,7 @@ export async function connectRadio(
   const lib = driver === 'stdin' ? null : libraries()[driver]
   if (driver !== 'stdin' && !lib) throw Error('No driver library found.')
   if (driver === 'rtl' && !device) throw Error('Receiver missing. Rescan and select a receiver.')
+  const size = c.source === 'file' ? replaySize(input.file) : undefined
   const args = [
     '--source',
     driver,
@@ -210,6 +222,7 @@ export async function connectRadio(
   const abort = new AbortController()
   let closing = false,
     ready = false,
+    replayEnded = false,
     exited = false,
     last = '',
     error = '',
@@ -260,6 +273,11 @@ export async function connectRadio(
   proc.on('close', (code) => {
     exited = true
     finished.resolve()
+    // Child close follows stdout drain, including final partial I/Q and PCM.
+    if (replayEnded && ready && code === 0) {
+      if (!closing && !reported) failed('Replay complete')
+      return
+    }
     fault(error || last.trim() || 'DSP exited ' + code)
   })
   const lines = createInterface({ input: proc.stdout })
@@ -315,9 +333,13 @@ export async function connectRadio(
   })
   if (driver === 'stdin') {
     const feed =
-      c.source === 'file'
-        ? fileFeed(input.file, proc.stdin, abort.signal)
-        : remoteFeed(c, input.tcp, proc.stdin, abort.signal)
+      size === undefined
+        ? remoteFeed(c, input.tcp, proc.stdin, abort.signal)
+        : fileFeed(input.file, size, proc.stdin, abort.signal).then(() => {
+            if (abort.signal.aborted) return
+            replayEnded = true
+            proc.stdin.end()
+          })
     feed.catch((e) => fault(reason(e)))
   }
   const timer = setTimeout(() => fault('Timeout waiting for the first spectrum frame.'), 9000)
