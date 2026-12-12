@@ -9,6 +9,7 @@ npmRebuild: false
 files:
   - dist/**
   - "!dist/bin/**"
+  - "!dist/design/sound.js"
   - "!node_modules/**"
   - "!**/*.map"
 extraResources:
