@@ -2,8 +2,9 @@ import type { State } from '../domain.ts'
 
 export type Center = State['center']
 export type Extent = Readonly<{ east: number; south: number }>
-export type ChartRequest = { center: Center; bounds: Extent; relief?: ImageBitmap }
-export type ChartResult = { bitmap: ImageBitmap; bounds: Extent }
+export type ChartRequest = { center: Center; bounds: Extent }
+export type ChartResult = { regional: ImageBitmap; detail: ImageBitmap }
+export const closeUp: Extent = { east: 80, south: 64 }
 
 // Size from the widest range, never the instantaneous zoom. Most resizes stay
 // inside the original chart. Extra wide or tall displays grow in 128 NM steps.

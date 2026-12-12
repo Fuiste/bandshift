@@ -15,6 +15,7 @@ files:
   - dist/ui/index.html
   - dist/ui/ui.css
   - dist/ui/puget.webp
+  - dist/ui/atlas.js
   - "!node_modules/**"
   - "!**/*.map"
 extraResources:
