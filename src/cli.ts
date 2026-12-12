@@ -3,9 +3,9 @@ import * as Path from 'effect/Path'
 import * as Schema from 'effect/Schema'
 import * as Stdio from 'effect/Stdio'
 import * as Stream from 'effect/Stream'
-import * as A from 'effect/cli/Argument'
-import * as C from 'effect/cli/Command'
-import * as F from 'effect/cli/Flag'
+import * as Argument from 'effect/cli/Argument'
+import * as CliCommand from 'effect/cli/Command'
+import * as Flag from 'effect/cli/Flag'
 import * as CliOutput from 'effect/cli/CliOutput'
 import { clientLayer } from './client.ts'
 import manifest from '../package.json' with { type: 'json' }
@@ -30,41 +30,41 @@ import {
 } from './cli/operations.ts'
 import { sections, watch, type Channel } from './cli/stream.ts'
 
-const flag = (name: string) => F.Boolean(name).pipe(F.withoutNegation, F.withDefault(false))
-const root = C.make('bandshift').pipe(
-  C.withDescription(
+const flag = (name: string) => Flag.Boolean(name).pipe(Flag.withoutNegation, Flag.withDefault(false))
+const root = CliCommand.make('bandshift').pipe(
+  CliCommand.withDescription(
     'Local radio station · tuning, recording, flight tracking and signal analysis. Frequencies and filter widths are integer Hz.'
   ),
-  C.withSharedFlags({
-    profile: F.String('profile').pipe(
-      F.mapTryCatch(profileName, String),
-      F.withDefault('home'),
-      F.withDescription('Local station profile')
+  CliCommand.withSharedFlags({
+    profile: Flag.String('profile').pipe(
+      Flag.mapTryCatch(profileName, String),
+      Flag.withDefault('home'),
+      Flag.withDescription('Local station profile')
     ),
-    json: flag('json').pipe(F.withDescription('Compact JSON replies and machine-readable errors'))
+    json: flag('json').pipe(Flag.withDescription('Compact JSON replies and machine-readable errors'))
   })
 )
 const preview = flag('plan').pipe(
-  F.withDescription('Return a plan without retuning. Conflicts otherwise exit with code 2.')
+  Flag.withDescription('Return a plan without retuning. Conflicts otherwise exit with code 2.')
 )
-const mode = F.String('mode').pipe(
-  F.mapTryCatch(
+const mode = Flag.String('mode').pipe(
+  Flag.mapTryCatch(
     (x: string) => Schema.decodeUnknownSync(Mode)(x.toUpperCase()),
     () => 'Unknown demodulator'
   ),
-  F.withDefault(undefined),
-  F.withDescription('wfm, nfm, am, usb, lsb or cw')
+  Flag.withDefault(undefined),
+  Flag.withDescription('wfm, nfm, am, usb, lsb or cw')
 )
-const source = F.String('source').pipe(
-  F.withDefault(undefined),
-  F.withDescription('Receiver id from sources list')
+const source = Flag.String('source').pipe(
+  Flag.withDefault(undefined),
+  Flag.withDescription('Receiver id from sources list')
 )
-const gain = F.String('gain').pipe(
-  F.withSchema(Schema.Union([Schema.FiniteFromString, Schema.Literal('auto')])),
-  F.map((x) => (x === 'auto' ? null : x)),
-  F.withDefault(undefined)
+const gain = Flag.String('gain').pipe(
+  Flag.withSchema(Schema.Union([Schema.FiniteFromString, Schema.Literal('auto')])),
+  Flag.map((x) => (x === 'auto' ? null : x)),
+  Flag.withDefault(undefined)
 )
-const optionalHz = (name: string) => F.Int(name).pipe(F.withDefault(undefined))
+const optionalHz = (name: string) => Flag.Int(name).pipe(Flag.withDefault(undefined))
 const receive = {
   plan: preview,
   gain,
@@ -76,8 +76,8 @@ const receive = {
 }
 const tuning = { ...receive, source }
 const decoder = { plan: preview, source, gain }
-const optionalFrequency = A.Int('hz').pipe(A.withDefault(undefined))
-const limit = F.Int('limit').pipe(F.withDefault(Number.MAX_SAFE_INTEGER))
+const optionalFrequency = Argument.Int('hz').pipe(Argument.withDefault(undefined))
+const limit = Flag.Int('limit').pipe(Flag.withDefault(Number.MAX_SAFE_INTEGER))
 const groups = {
   station: 'Inspect, watch or shut down a local station',
   sources: 'Discover receivers and replay sources',
@@ -95,10 +95,17 @@ const groups = {
   log: 'Pin and recall entries in the journal',
   memory: 'Manage saved channels and import SDR++ bookmarks'
 }
-const group = <N extends keyof typeof groups, const T extends readonly C.Command.SubcommandEntry[]>(
+const group = <
+  N extends keyof typeof groups,
+  const T extends readonly CliCommand.Command.SubcommandEntry[]
+>(
   name: N,
   ...commands: T
-) => C.make(name).pipe(C.withDescription(groups[name]), C.withSubcommands(commands))
+) =>
+  CliCommand.make(name).pipe(
+    CliCommand.withDescription(groups[name]),
+    CliCommand.withSubcommands(commands)
+  )
 
 const inputs = Effect.fn('Cli.inputs')(function* ({
   file,
@@ -154,149 +161,168 @@ export const makeCli = (connect: typeof clientLayer = clientLayer) => {
   const stream = (channel: Channel, n: number) =>
     run(Effect.flatMap(root, ({ json }) => watch(channel, n, json)))
   const observe = (channel: Channel) =>
-    C.make('watch', { limit, ndjson: flag('ndjson') }, (o) => stream(channel, o.limit))
+    CliCommand.make('watch', { limit, ndjson: flag('ndjson') }, (o) => stream(channel, o.limit))
   const list = (channel: keyof typeof sections) =>
-    C.make('list', {}, () => show((s) => s[sections[channel]]))
+    CliCommand.make('list', {}, () => show((s) => s[sections[channel]]))
   const simple = <N extends string>(name: N, op: 'status' | 'shutdown' | 'stop' | 'clip') =>
-    C.make(name, {}, () => send({ op }))
+    CliCommand.make(name, {}, () => send({ op }))
   const shutdown = simple('shutdown', 'shutdown').pipe(
-      C.withDescription('Stop the station and release its devices')
+      CliCommand.withDescription('Stop the station and release its devices')
     ),
-    snapshot = simple('status', 'status').pipe(C.withDescription('Read the current station snapshot'))
+    snapshot = simple('status', 'status').pipe(
+      CliCommand.withDescription('Read the current station snapshot')
+    )
   const commands = root.pipe(
-    C.withSubcommands([
-      C.make('serve', {}, () =>
+    CliCommand.withSubcommands([
+      CliCommand.make('serve', {}, () =>
         Effect.gen(function* () {
           const { profile } = yield* root
           const { serve } = yield* Effect.promise(() => import('./server.ts'))
           yield* serve(profile)
         })
-      ).pipe(C.withDescription('Own the receiver in the foreground')),
+      ).pipe(CliCommand.withDescription('Own the receiver in the foreground')),
       snapshot,
       shutdown,
-      simple('stop', 'stop').pipe(C.withDescription('Stop reception and recording')),
-      simple('clip', 'clip').pipe(C.withDescription('Save the recent audio buffer')),
+      simple('stop', 'stop').pipe(CliCommand.withDescription('Stop reception and recording')),
+      simple('clip', 'clip').pipe(CliCommand.withDescription('Save the recent audio buffer')),
       group('station', snapshot, shutdown, observe('station')),
       group(
         'sources',
-        C.make('list', {}, () =>
+        CliCommand.make('list', {}, () =>
           print(Effect.map(request({ op: 'sources' }), (s) => output(s.sources)))
         )
       ),
       group(
         'config',
-        C.make('show', {}, () => show(({ config, inputs, center }) => ({ config, inputs, center })))
+        CliCommand.make('show', {}, () =>
+          show(({ config, inputs, center }) => ({ config, inputs, center }))
+        )
       ),
       group(
         'jobs',
-        C.make('list', {}, () =>
+        CliCommand.make('list', {}, () =>
           show(({ running, config, recording, device }) => ({ running, config, recording, device }))
         )
       ),
-      C.make('events', { after: F.Int('after').pipe(F.withDefault(0)) }, ({ after }) =>
+      CliCommand.make('events', { after: Flag.Int('after').pipe(Flag.withDefault(0)) }, ({ after }) =>
         send({ op: 'events', after })
+      ).pipe(CliCommand.withDescription('Read station changes after a journal sequence')),
+      CliCommand.make('start', tuning, (o) => print(tune({}, o))).pipe(
+        CliCommand.withDescription('Resume the configured receiver')
       ),
-      C.make('start', tuning, (o) => print(tune({}, o))).pipe(
-        C.withDescription('Resume the configured receiver')
-      ),
-      C.make('tune', { hz: A.Int('hz'), mode, ...tuning }, (o) =>
+      CliCommand.make('tune', { hz: Argument.Int('hz'), mode, ...tuning }, (o) =>
         print(tune({ job: 'listen', hz: o.hz, ...(o.mode && { mode: o.mode }) }, o))
       ).pipe(
-        C.withDescription('Tune a listening channel in Hz. Use --plan to inspect changes.'),
-        C.withExamples([{ command: 'bandshift tune 94900000 --mode wfm --source demo' }])
+        CliCommand.withDescription('Tune a listening channel in Hz. Use --plan to inspect changes.'),
+        CliCommand.withExamples([{ command: 'bandshift tune 94900000 --mode wfm --source demo' }])
       ),
-      C.make('apply', { id: A.String('id'), revision: F.Int('revision') }, ({ id, revision }) =>
-        send({ op: 'apply', id, revision })
+      CliCommand.make(
+        'apply',
+        { id: Argument.String('id'), revision: Flag.Int('revision') },
+        ({ id, revision }) => send({ op: 'apply', id, revision })
+      ).pipe(CliCommand.withDescription('Apply a reviewed plan at its original revision')),
+      CliCommand.make('return', { plan: preview }, (o) => print(restore(o.plan))).pipe(
+        CliCommand.withDescription('Restore the previous listening configuration')
       ),
-      C.make('return', { plan: preview }, (o) => print(restore(o.plan))),
-      C.make('replay', { hz: optionalFrequency, mode, ...receive }, (o) =>
+      CliCommand.make('replay', { hz: optionalFrequency, mode, ...receive }, (o) =>
         print(replay(o.hz, o.mode, o))
-      ),
-      C.make('center', { lat: A.Finite('lat'), lon: A.Finite('lon') }, ({ lat, lon }) =>
-        send({ op: 'center', lat, lon })
-      ),
+      ).pipe(CliCommand.withDescription('Play the configured I/Q file once')),
+      CliCommand.make(
+        'center',
+        { lat: Argument.Finite('lat'), lon: Argument.Finite('lon') },
+        ({ lat, lon }) => send({ op: 'center', lat, lon })
+      ).pipe(CliCommand.withDescription('Set the flight map origin in decimal degrees')),
       group(
         'flights',
         list('flights'),
         observe('flights'),
-        C.make('start', decoder, (o) => print(tune({ job: 'adsb' }, o)))
+        CliCommand.make('start', decoder, (o) => print(tune({ job: 'adsb' }, o)))
       ),
       group(
         'ais',
         list('ais'),
         observe('ais'),
-        C.make('start', decoder, (o) => print(tune({ job: 'listen', mode: 'NFM', hz: 162000000 }, o)))
+        CliCommand.make('start', decoder, (o) =>
+          print(tune({ job: 'listen', mode: 'NFM', hz: 162000000 }, o))
+        )
       ),
       group('sensors', list('sensors'), observe('sensors')),
       group('signal', list('signal'), observe('signal')),
       group('spectrum', observe('spectrum')),
       group(
         'audio',
-        C.make('pipe', { limit }, (o) => stream('audio', o.limit))
+        CliCommand.make('pipe', { limit }, (o) => stream('audio', o.limit))
       ),
       group(
         'hunt',
         list('hunt'),
         observe('hunt'),
-        C.make('start', { ...decoder, center: optionalHz('center'), span: optionalHz('span') }, (o) =>
-          print(
-            tune(
-              {
-                job: 'hunt',
-                ...(o.center !== undefined && { hz: o.center }),
-                ...(o.span !== undefined && { bw: o.span })
-              },
-              o
+        CliCommand.make(
+          'start',
+          { ...decoder, center: optionalHz('center'), span: optionalHz('span') },
+          (o) =>
+            print(
+              tune(
+                {
+                  job: 'hunt',
+                  ...(o.center !== undefined && { hz: o.center }),
+                  ...(o.span !== undefined && { bw: o.span })
+                },
+                o
+              )
             )
-          )
         )
       ),
       group(
         'inputs',
-        C.make(
+        CliCommand.make(
           'set',
           {
-            file: F.String('file').pipe(F.withDefault(undefined)),
+            file: Flag.String('file').pipe(Flag.withDefault(undefined)),
             center: optionalHz('center'),
-            tcp: F.String('tcp').pipe(F.withDefault(undefined)),
-            soapy: F.String('soapy').pipe(F.withDefault(undefined)),
-            sbs: F.String('sbs').pipe(F.withDefault(undefined))
+            tcp: Flag.String('tcp').pipe(Flag.withDefault(undefined)),
+            soapy: Flag.String('soapy').pipe(Flag.withDefault(undefined)),
+            sbs: Flag.String('sbs').pipe(Flag.withDefault(undefined))
           },
           (o) => print(inputs(o))
         )
       ),
       group(
         'record',
-        C.make('list', {}, () => show((s) => s.journal.filter((e) => !!e.file))),
+        CliCommand.make('list', {}, () => show((s) => s.journal.filter((e) => !!e.file))),
         ...(['audio', 'iq', 'stop'] as const).map((kind) =>
-          C.make(kind, {}, () => send({ op: 'record', kind }))
+          CliCommand.make(kind, {}, () => send({ op: 'record', kind }))
         )
       ),
       group(
         'log',
-        C.make('list', {}, () => show((s) => s.journal)),
-        C.make(
+        CliCommand.make('list', {}, () => show((s) => s.journal)),
+        CliCommand.make(
           'pin',
-          { name: A.String('name'), detail: F.String('detail').pipe(F.withDefault('')) },
+          { name: Argument.String('name'), detail: Flag.String('detail').pipe(Flag.withDefault('')) },
           (o) => print(pin(o.name, o.detail))
         ),
-        C.make('recall', { id: A.String('id'), ...tuning }, (o) => print(recall(o.id, o)))
+        CliCommand.make('recall', { id: Argument.String('id'), ...tuning }, (o) =>
+          print(recall(o.id, o))
+        )
       ),
       group(
         'memory',
-        C.make('list', {}, () => show((s) => s.bank)),
-        C.make('add', { name: A.String('name'), hz: optionalFrequency, mode }, (o) =>
+        CliCommand.make('list', {}, () => show((s) => s.bank)),
+        CliCommand.make('add', { name: Argument.String('name'), hz: optionalFrequency, mode }, (o) =>
           print(addMemory(o.name, o.hz, o.mode))
         ),
-        C.make('remove', { name: A.String('name') }, (o) => print(memory(o.name))),
-        C.make('tune', { name: A.String('name'), ...tuning }, (o) => print(memory(o.name, o))),
-        C.make('import', { file: A.String('path'), merge: flag('merge') }, (o) =>
+        CliCommand.make('remove', { name: Argument.String('name') }, (o) => print(memory(o.name))),
+        CliCommand.make('tune', { name: Argument.String('name'), ...tuning }, (o) =>
+          print(memory(o.name, o))
+        ),
+        CliCommand.make('import', { file: Argument.String('path'), merge: flag('merge') }, (o) =>
           print(importMemories(o.file, o.merge))
-        ).pipe(C.withDescription('Preview SDR++ bookmarks. --merge commits new memories.'))
+        ).pipe(CliCommand.withDescription('Preview SDR++ bookmarks. --merge commits new memories.'))
       )
     ])
   )
-  const execute = C.runWith(commands, { version: manifest.version })
+  const execute = CliCommand.runWith(commands, { version: manifest.version })
   return (args: readonly string[]) =>
     execute(args[0] === 'help' ? ['--help', ...args.slice(1)] : args).pipe(
       Effect.provideService(CliOutput.Presenter, {
