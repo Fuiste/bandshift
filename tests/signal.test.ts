@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { detect, peaks, updateTrack } from '../src/signal.ts'
+import { detect, peaks, updateTrack, mergeFlights } from '../src/signal.ts'
 test('burst fold tolerates jitter, estimates recurrence and evicts stale observations', () => {
   const bins = Buffer.alloc(2048, 60)
   bins[1124] = 122
@@ -18,6 +18,14 @@ test('burst fold tolerates jitter, estimates recurrence and evicts stale observa
   assert.equal(c.length, 2)
   assert.equal(b[0]?.width, 0.1)
   assert.deepEqual(detect(c, [], 97000), [])
+})
+test('dual feeds keep distinct recent positions with their receiver attribution', () => {
+  const a = { hex: 'A', seen: 1, lat: 0, lon: 0 }
+  const b = { hex: 'B', seen: 2 }
+  const c = { hex: 'A', seen: 3 }
+  assert.deepEqual(mergeFlights([a, b], [c], 4), [b, a])
+  assert.deepEqual(mergeFlights([a, b], [c], 120001), [c, b])
+  assert.deepEqual(mergeFlights([a], [{ ...a, seen: 2 }], 2), [{ ...a, seen: 2 }])
 })
 test('sparse reports merge only for the same identity', () => {
   const one = { hex: 'A', seen: 0, lat: 45 }

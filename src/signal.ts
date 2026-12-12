@@ -80,6 +80,27 @@ export function updateTrack<T extends { seen: number }>(
   return [{ ...prev, ...incoming }, ...xs.filter((f) => f[key] !== incoming[key])].slice(0, 512)
 }
 
+/** Prefer positioned reports, breaking ties by freshness. Keep source attribution intact. */
+export function mergeFlights(
+  local: readonly Flight[],
+  remote: readonly Flight[],
+  now: number
+): Flight[] {
+  const positioned = (f: Flight) => Number(f.lat != null && f.lon != null)
+  const best = new Map<string, Flight>()
+  for (const f of [...local, ...remote]) {
+    if (now - f.seen >= 120000) continue
+    const prev = best.get(f.hex)
+    if (
+      !prev ||
+      positioned(f) > positioned(prev) ||
+      (positioned(f) === positioned(prev) && f.seen > prev.seen)
+    )
+      best.set(f.hex, f)
+  }
+  return Array.from(best.values()).sort((a, b) => b.seen - a.seen)
+}
+
 // An explicit bench source exercises the same downstream transport and storage as a radio.
 const aircraft = [
   ['ASA428', 47.687, -122.19, 155, 12400, 296, -840],

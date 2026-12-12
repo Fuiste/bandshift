@@ -26,7 +26,15 @@ import {
   type Link,
   type RtlDevice
 } from './radio.ts'
-import { detect, peaks, updateTrack, type Sample, type Sensor, type Vessel } from './signal.ts'
+import {
+  detect,
+  peaks,
+  mergeFlights,
+  updateTrack,
+  type Sample,
+  type Sensor,
+  type Vessel
+} from './signal.ts'
 
 export type Snapshot = State & {
   vessels: readonly Vessel[]
@@ -105,13 +113,11 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
       error,
       recording: capture?.info ?? null,
       feed,
-      flights: [
-        ...new Map(
-          [...external, ...(feed !== 'off' && store.value.config.source === 'demo' ? [] : flights)]
-            .filter((x) => now - x.seen < 120000)
-            .map((x) => [x.hex, x])
-        ).values()
-      ],
+      flights: mergeFlights(
+        feed !== 'off' && store.value.config.source === 'demo' ? [] : flights,
+        external,
+        now
+      ),
       bursts: bursts.filter((x) => now - x.at < 90000),
       vessels: vessels.filter((x) => now - x.seen < 900000),
       sensors: sensors.filter((x) => now - x.seen < 900000),
