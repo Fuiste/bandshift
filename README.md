@@ -2,7 +2,7 @@
 
 a receive-only radio workstation for windows x64. tune a broadcast, rewind the last minute, look for repeating bursts or switch the receiver to 1090 mhz and follow aircraft. the electron desktop and command line control the same local station.
 
-**[windows installer](https://github.com/Fuiste/bandshift/releases/download/v0.1.0/bandshift-0.1.0-windows-x64-setup.exe)** · [portable zip](https://github.com/Fuiste/bandshift/releases/download/v0.1.0/bandshift-0.1.0-windows-x64.zip) · [sha-256 checksums](https://github.com/Fuiste/bandshift/releases/download/v0.1.0/SHA256SUMS.txt) · [all releases](https://github.com/Fuiste/bandshift/releases)
+**[windows installer](https://github.com/Fuiste/bandshift/releases/download/v0.1.1/bandshift-0.1.1-windows-x64-setup.exe)** · [portable zip](https://github.com/Fuiste/bandshift/releases/download/v0.1.1/bandshift-0.1.1-windows-x64.zip) · [sha-256 checksums](https://github.com/Fuiste/bandshift/releases/download/v0.1.1/SHA256SUMS.txt) · [all releases](https://github.com/Fuiste/bandshift/releases)
 
 ![bandshift receiving live wideband fm on a nooelec at 94.9 mhz, with the spectrum, waterfall, gain and audio history visible](docs/screenshots/receiver.png)
 
@@ -10,7 +10,7 @@ a receive-only radio workstation for windows x64. tune a broadcast, rewind the l
 
 ## install and listen
 
-1. download the installer and run it for your windows account, or extract the **entire** portable zip and open `Bandshift.exe`. both include the station, cli, native dsp worker and desktop. no node installation is needed. the binaries are unsigned. compare `Get-FileHash .\bandshift-0.1.0-windows-x64-setup.exe -Algorithm SHA256` with the published sums.
+1. download the installer and run it for your windows account, or extract the **entire** portable zip and open `Bandshift.exe`. both include the station, cli, native dsp worker and desktop. no node installation is needed. the binaries are unsigned. compare `Get-FileHash .\bandshift-0.1.1-windows-x64-setup.exe -Algorithm SHA256` with the published sums.
 2. close other apps using the same tuner. if your rtl-sdr already works in sdr++ or adsb1090, bandshift checks their usual windows locations for `rtlsdr.dll`. usb drivers and vendor libraries are separate. see [receiver setup](docs/radio.md#select-an-input) for search paths and overrides.
 3. on first launch a lone rtl receiver is selected and idle. click **start** or press **space**. to try it without hardware, open the source selector at upper right and choose **demo**. selecting an input starts it.
 4. press **f** to enter a frequency in mhz. try a local fm station in **wfm**. the included memories are seattle examples. use **memories → import** to preview and merge an sdr++ bookmark file.
@@ -32,7 +32,7 @@ configure files, device filters and network feeds from the source menu. restart 
 
 **1 · receiver** — am, wide and narrow fm, usb, lsb and cw. click the spectrum to tune, change the filter and squelch, hold peaks or freeze the display while reception continues. scrub up to 60 seconds of local audio history. **30s** saves up to the last 30 seconds of live audio. **rec** writes a 48 khz mono wav. use **ctrl+k** for raw i/q recording.
 
-**2 · flights** — decode 1090 mhz ads-b df17 reports locally. select an aircraft for altitude history, speed, course and climb rate. reports without a position can still appear in the list. set the map center from the plot. the offline puget sound illustration gives way to a range plot outside its coverage.
+**2 · flights** — decode 1090 mhz ads-b df17 reports locally. select an aircraft for altitude history, speed, course and climb rate. reports without a position can still appear in the list. use the wheel, trackpad or +/− buttons to zoom. toggle the range rings or set the map center from the plot. zoom follows the system’s reduced-motion setting. the offline puget sound illustration gives way to a range plot outside its coverage.
 
 ![simulated aircraft and a selected track over the offline puget sound map](docs/screenshots/flights.png)
 
@@ -133,6 +133,12 @@ use `node dist/cli.cjs --help` for the development cli. `pnpm run package` build
 - [station](src/station.ts) uses effect v4 layers, scoped resources and serialized commands. the desktop and cli share a versioned, authenticated [local pipe](src/protocol.ts). the [store](src/store.ts) commits event patches, receipts and snapshots in sqlite.
 - the [native worker](native/main.cpp) keeps sample processing out of the js event loop. it performs filtering, demodulation, fft and protocol decoding. clients receive spectrum and audio frames. raw samples cross the worker boundary for recording on request.
 - the [original design](design/station.md) also discusses future multi-channel planning. this release handles one active tuner per profile and an optional sbs feed.
+
+### flight map performance
+
+the bundled offline map separates terrain from city labels, range rings, aircraft and trails. zoom and window changes reuse the same terrain and contact geometry. the city labels stay at a readable size. run `node scripts/map.cjs` only when regenerating the chart from [the map artwork](design/sound.js).
+
+`pnpm run bench:flights` runs an isolated 60 hz electron window with a synthetic feed. it measures animation-frame intervals during repeated zooms, window resizing and updates to 100 aircraft. it also checks marker alignment, focus, selection, wheel zoom and track expiry. the benchmark uses no radio or live station. offscreen timings measure renderer cadence and can differ from the frames presented on your display.
 
 ### verification
 
