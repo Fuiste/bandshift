@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { project, advanceZoom, allocation } from '../airspace.mjs'
+import { project, advanceZoom, allocation } from '../airspace.ts'
 import { initialView, update } from '../model.ts'
-import { flightHistory } from '../analysis.mjs'
+import { flightHistory } from '../analysis.ts'
 
 test('a resize drag can reuse the surface without underallocating or retaining huge textures', () => {
   const start = allocation(1100, 0)

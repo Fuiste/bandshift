@@ -1,14 +1,21 @@
+import type { State, Flight } from '../domain.ts'
+import type { Snapshot } from '../contract.ts'
+import type { View } from './model.ts'
 import { activeFlight, detections, jobs, mhz, fmt, clamp, comma, display, pad } from './model.ts'
 import { btn, dot, esc, meta, range, unit } from './receiver.ts'
 import { frameCanvas, line, orange, ivory, steel } from './spectrum.ts'
 
+export type Tracks = ReturnType<typeof flightHistory>
+type Job = 'adsb' | 'hunt'
+type Point = [number, number]
+
 const jet =
   'M0 -16 Q2 -16 2 -10 L2 -5 13 3 13 6 2 2 1.5 10 6 13 6 15 0 13 -6 15 -6 13 -1.5 10 -2 2 -13 6 -13 3 -2 -5 -2 -10 Q-2 -16 0 -16'
-const ident = (f) => f.callsign?.trim() || f.hex
-const age = (t, now) => Math.max(0, Math.round((now - t) / 1000))
-const located = (f) => Number.isFinite(f.lat) && Number.isFinite(f.lon)
-const deg = (n) => (Number.isFinite(n) ? Math.round(n) + '°' : '—')
-const stamp = (s, job) => {
+const ident = (f: Flight) => f.callsign?.trim() || f.hex
+const age = (t: number, now: number) => Math.max(0, Math.round((now - t) / 1000))
+const located = (f: Flight) => Number.isFinite(f.lat) && Number.isFinite(f.lon)
+const deg = (n: number | undefined) => (n != null && Number.isFinite(n) ? Math.round(n) + '°' : '—')
+const stamp = (s: Snapshot, job: Job) => {
   const active = s.running && s.config.job === job
   if (job === 'adsb' && s.inputs.sbs) {
     const online = s.feed === 'connected'
@@ -23,7 +30,7 @@ const stamp = (s, job) => {
         : 'Active'
   return `<small class="stamp">${active ? dot : ''} ${status}</small>`
 }
-function control(s, job) {
+function control(s: Snapshot, job: Job) {
   if (s.running && s.config.job === job) {
     if (s.previous)
       return btn(
@@ -51,50 +58,50 @@ function control(s, job) {
     'primary'
   )
 }
-function spark(points, start, end, pulse = false) {
+function spark(points: Point[], start: number, end: number, pulse = false) {
   if (!points.length) return '<p class="empty">Waiting for samples</p>'
   const values = points.map((p) => p[1])
   const low = pulse ? 0 : Math.min(...values) - 100
   const high = Math.max(...values) + (pulse ? 0 : 100)
-  const xy = points.map(([t, n]) => [
+  const xy: Point[] = points.map(([t, n]) => [
     ((t - start) * 300) / (end - start),
     56 - ((n - low) * 52) / (high - low || 1)
   ])
   const d = xy
     .map(([x, y], i) =>
-      pulse ? `M${x} 56 V${y}` : (i === 0 || x - xy[i - 1][0] > 14 ? 'M' : 'L') + x + ' ' + y
+      pulse ? `M${x} 56 V${y}` : (i === 0 || x - xy[i - 1]![0] > 14 ? 'M' : 'L') + x + ' ' + y
     )
     .join(' ')
   return `<svg viewBox="0 0 300 60" preserveAspectRatio="none"><path fill="none" stroke="#ff723f" stroke-width="1.7" d="${d}"/>
-    <circle cx="${xy.at(-1)[0]}" cy="${xy.at(-1)[1]}" r="2.5" fill="#ff723f"/></svg>`
+    <circle cx="${xy.at(-1)![0]}" cy="${xy.at(-1)![1]}" r="2.5" fill="#ff723f"/></svg>`
 }
 
 // Append only new station observations. Never turn repeated status polls into extra fixes.
 export function flightHistory() {
-  const byId = new Map()
+  const byId = new Map<string, Flight[]>()
   return {
     reset: () => byId.clear(),
-    update(flights, now) {
+    update(flights: readonly Flight[], now: number) {
       const present = new Set(flights.map((f) => f.hex))
       for (const id of byId.keys()) if (!present.has(id)) byId.delete(id)
       for (const f of flights) {
         const items = byId.get(f.hex) ?? []
         if (f.seen > (items.at(-1)?.seen ?? 0)) items.push(f)
-        while (items.length && (items.length > 360 || items[0].seen < now - 300000)) items.shift()
+        while (items.length && (items.length > 360 || items[0]!.seen < now - 300000)) items.shift()
         byId.set(f.hex, items)
       }
     },
-    get: (hex) => byId.get(hex) ?? []
+    get: (hex: string) => byId.get(hex) ?? []
   }
 }
 
-function contact(f, selected) {
+function contact(f: Flight, selected: boolean) {
   const track = f.track ?? 0
   const shape = Number.isFinite(f.track)
     ? `<path fill="currentColor" d="${jet}"/>`
     : '<circle fill="none" stroke-width="2" stroke="currentColor" r="7"/>'
   const label = selected
-    ? `<br>${Number.isFinite(f.alt) ? Math.round(f.alt / 100) : '—'} ${f.roc < 0 ? '↘' : f.roc > 0 ? '↗' : '—'} ${display(f.speed)}`
+    ? `<br>${f.alt != null ? Math.round(f.alt / 100) : '—'} ${(f.roc ?? 0) < 0 ? '↘' : (f.roc ?? 0) > 0 ? '↗' : '—'} ${display(f.speed)}`
     : ''
   return btn(
     'flight',
@@ -104,19 +111,21 @@ function contact(f, selected) {
     'contact ' + (selected ? 'tracked' : '')
   )
 }
-function flightFacts(f, trail, now) {
-  const points = trail.filter((p) => Number.isFinite(p.alt)).map((p) => [p.seen, p.alt])
+function flightFacts(f: Flight, trail: readonly Flight[], now: number) {
+  const points: Point[] = []
+  for (const p of trail) if (p.alt != null) points.push([p.seen, p.alt])
   return `<div class="paper ident"><div class="section"><small>Mode S &nbsp;/&nbsp; ${esc(f.hex)}</small>${btn('pin', '', icon('pin', 17), 'Log track')}</div>
     <h1>${esc(ident(f))}</h1><span>${f.origin === 'sbs' ? 'SBS' : 'Local'} · ${located(f) ? 'Fix' : 'No fix'} · ${age(f.seen, now)}s ago</span>
     <svg aria-hidden="true" class="jet" viewBox="-18 -18 36 36"><path d="${jet}"/><path d="M0-14V14M-12 4L0-2 12 4M-5 14L0 12 5 14" fill="none" stroke="#eeeade" stroke-width=".25"/><path d="M-7-2h2v5h-2zm12 0h2v5H5z"/></svg>
   </div>
-  <section class="telemetry"><div class="facts">${meta('Altitude', unit(comma(f.alt), 'ft'))}${meta('Speed', unit(display(f.speed), 'kt'))}${meta('Track', deg(f.track))}${meta('Vertical', unit((f.roc > 0 ? '+' : '') + display(f.roc), 'ft/min'))}</div>
+  <section class="telemetry"><div class="facts">${meta('Altitude', unit(comma(f.alt), 'ft'))}${meta('Speed', unit(display(f.speed), 'kt'))}${meta('Track', deg(f.track))}${meta('Vertical', unit(((f.roc ?? 0) > 0 ? '+' : '') + display(f.roc), 'ft/min'))}</div>
   <div class="profile"><small>Altitude / 5 min</small>${spark(points, now - 300000, now)}</div></section>`
 }
-const empty = (title, caption, text) =>
+const empty = (title: string, caption: string, text: string) =>
   `<div class="paper ident"><small>${caption}</small><h1>${title}</h1></div><section class="telemetry empty">${text}</section>`
-const soundArea = (lat, lon) => Math.abs(lat - 47.57) < 0.71 && Math.abs(lon + 122.38) < 0.74
-function flightRow(a, selected) {
+const soundArea = (lat: number, lon: number) =>
+  Math.abs(lat - 47.57) < 0.71 && Math.abs(lon + 122.38) < 0.74
+function flightRow(a: Flight, selected: boolean) {
   return btn(
     'flight',
     a.hex,
@@ -125,7 +134,7 @@ function flightRow(a, selected) {
     'item ' + (selected ? 'selected' : '')
   )
 }
-export function airspace(s, v, tracks, now, traffic = s.flights) {
+export function airspace(s: Snapshot, v: View, tracks: Tracks, now: number, traffic = s.flights) {
   const f = activeFlight(s, v),
     active = s.running && s.config.job === 'adsb'
   const { lat, lon } = s.center
@@ -163,19 +172,19 @@ export function airspace(s, v, tracks, now, traffic = s.flights) {
     <div class="list">${items}</div></aside></main>`
 }
 
-function huntRange(s) {
+function huntRange(s: State) {
   const { hz, bw } = s.config.job === 'hunt' ? s.config : { hz: 433920000, bw: 800000 }
   return { low: hz - bw / 2, high: hz + bw / 2, bw }
 }
-export function closest(s, v, now, width, x) {
+export function closest(s: State, v: View, now: number, width: number, x: number) {
   const { low, bw } = huntRange(s)
   const hz = low + (bw * (x - 58)) / (width - 72)
-  return detections(s, v, now).all.reduce(
+  return detections(s, v, now).all.reduce<ReturnType<typeof detections>['all'][number] | null>(
     (best, b) => (!best || Math.abs(b.hz - hz) < Math.abs(best.hz - hz) ? b : best),
     null
   )
 }
-export function hunter(s, v, now) {
+export function hunter(s: Snapshot, v: View, now: number) {
   const { all, selected: b } = detections(s, v, now)
   const { low, high } = huntRange(s)
   const active = s.config.job === 'hunt' && s.running
@@ -208,7 +217,7 @@ export function hunter(s, v, now) {
     <div class="list">${all.map((a, i) => btn('burst', a.hz, `<small>${pad(i + 1)}</small><strong>${mhz(a.hz)}</strong><i style="--pct:${clamp(a.snr * 2.45, 0, 100)}%"></i><b>${display(a.snr)} dB</b>`, 'Inspect ' + mhz(a.hz), 'item ' + (b === a ? 'selected' : ''))).join('')}</div>
   </aside></main>`
 }
-export function burstChart(el, s, v, now) {
+export function burstChart(el: HTMLCanvasElement, s: State, v: View, now: number) {
   const { low, bw } = huntRange(s)
   const [c, w, h] = frameCanvas(el),
     side = 58,
@@ -244,7 +253,11 @@ export function burstChart(el, s, v, now) {
       c.fillRect(x - 8, top, 16, 90 * dy)
       for (const X of [x - 8, x + 8]) line(c, X, top, X, h - bottom, '#ff632999')
     }
-    if (active || (x - previous > 38 && Math.abs(x - (side + dx * (selected.hz - low))) > 38)) {
+    if (
+      active ||
+      !selected ||
+      (x - previous > 38 && Math.abs(x - (side + dx * (selected.hz - low))) > 38)
+    ) {
       c.textAlign = 'center'
       c.fillStyle = active ? orange : '#455866'
       c.fillRect(x - 17, 13, 34, 24)
@@ -269,11 +282,11 @@ export function burstChart(el, s, v, now) {
 
 // The station can reorder contacts on each observation. Keep existing targets
 // in place, including during pointerdown. New contacts append and expired ones leave.
-function reconcileButtons(container, desired, selector) {
+function reconcileButtons(container: Element, desired: Element, selector: string) {
   const current = new Map(
-    [...container.querySelectorAll(selector)].map((node) => [node.dataset.v, node])
+    [...container.querySelectorAll<HTMLButtonElement>(selector)].map((node) => [node.dataset.v, node])
   )
-  for (const fresh of desired.querySelectorAll(selector)) {
+  for (const fresh of desired.querySelectorAll<HTMLButtonElement>(selector)) {
     const button = current.get(fresh.dataset.v)
     if (!button) {
       container.append(fresh)
@@ -287,10 +300,11 @@ function reconcileButtons(container, desired, selector) {
     if (!button.isEqualNode(fresh)) {
       for (let i = 0; i < fresh.children.length; i++) {
         const before = button.children[i],
-          after = fresh.children[i]
+          after = fresh.children[i]!
         if (before?.isEqualNode(after)) continue
         if (before && before.tagName === after.tagName) {
-          before.style.cssText = after.style.cssText
+          if (before instanceof HTMLElement && after instanceof HTMLElement)
+            before.style.cssText = after.style.cssText
           if (before.innerHTML !== after.innerHTML) before.innerHTML = after.innerHTML
         } else if (before) before.replaceWith(after.cloneNode(true))
         else button.append(after.cloneNode(true))
@@ -302,14 +316,14 @@ function reconcileButtons(container, desired, selector) {
 
 // A contact can gain or lose a fix independently of its list row. Keep both
 // buttons stable across changes in position and sort order.
-function refreshTraffic(root, flights, selected) {
-  const rows = root.querySelector('.list'),
-    map = root.querySelector('.map')
-  const indexed = (box, selector) =>
-    new Map(Array.from(box.querySelectorAll(selector), (b) => [b.dataset.v, b]))
+function refreshTraffic(root: HTMLElement, flights: readonly Flight[], selected: Flight | undefined) {
+  const rows = root.querySelector('.list')!,
+    map = root.querySelector('.map')!
+  const indexed = (box: Element, selector: string) =>
+    new Map(Array.from(box.querySelectorAll<HTMLButtonElement>(selector), (b) => [b.dataset.v, b]))
   const buttons = indexed(rows, '.item'),
     contacts = indexed(map, '.contact')
-  const setText = (el, text) => {
+  const setText = (el: Element, text: string) => {
     if (el.textContent !== text) el.textContent = text
   }
   for (const f of flights) {
@@ -320,6 +334,7 @@ function refreshTraffic(root, flights, selected) {
       buttons.delete(f.hex)
       row.classList.toggle('selected', current)
       const [direction, call, alt, speed] = row.children
+      if (!(direction instanceof HTMLElement) || !call || !alt || !speed) continue
       if (call.textContent !== ident(f)) {
         call.textContent = ident(f)
         row.setAttribute('aria-label', (row.title = 'Select ' + ident(f)))
@@ -337,20 +352,21 @@ function refreshTraffic(root, flights, selected) {
       contacts.delete(f.hex)
       const tracked = target.classList.contains('tracked')
       const shape = target.firstElementChild
+      if (!(shape instanceof SVGElement)) continue
       if (
         current ||
         tracked ||
         target.title !== 'Inspect ' + ident(f) ||
-        (shape.firstElementChild.localName === 'path') !== Number.isFinite(f.track)
+        (shape.firstElementChild?.localName === 'path') !== Number.isFinite(f.track)
       ) {
         const tmpl = document.createElement('template')
         tmpl.innerHTML = contact(f, current)
-        const fresh = tmpl.content.firstElementChild
+        const fresh = tmpl.content.querySelector('button')!
         target.classList.toggle('tracked', current)
         target.setAttribute('aria-label', (target.title = fresh.title))
-        if (!target.lastElementChild.isEqualNode(fresh.lastElementChild))
-          target.lastElementChild.replaceWith(fresh.lastElementChild)
-        if (!shape.isEqualNode(fresh.firstElementChild)) shape.replaceWith(fresh.firstElementChild)
+        if (!target.lastElementChild!.isEqualNode(fresh.lastElementChild))
+          target.lastElementChild!.replaceWith(fresh.lastElementChild!)
+        if (!shape.isEqualNode(fresh.firstElementChild)) shape.replaceWith(fresh.firstElementChild!)
       } else shape.style.setProperty('--track', (f.track ?? 0) + 'deg')
     }
   }
@@ -358,13 +374,13 @@ function refreshTraffic(root, flights, selected) {
   for (const b of contacts.values()) b.remove()
 }
 
-export function refreshAnalysis(root, s, v, tracks, now) {
+export function refreshAnalysis(root: HTMLElement, s: Snapshot, v: View, tracks: Tracks, now: number) {
   const next = document.createElement('template')
   next.innerHTML = v.page === 1 ? airspace(s, v, tracks, now, []) : hunter(s, v, now)
   const desired = next.content
   if (v.page === 1) refreshTraffic(root, s.flights, activeFlight(s, v))
-  else reconcileButtons(root.querySelector('.list'), desired.querySelector('.list'), '.item')
-  const replaceContent = (selector) => {
+  else reconcileButtons(root.querySelector('.list')!, desired.querySelector('.list')!, '.item')
+  const replaceContent = (selector: string) => {
     const old = root.querySelector(selector),
       fresh = desired.querySelector(selector)
     if (old && fresh && !old.isEqualNode(fresh)) old.replaceWith(fresh)
@@ -372,8 +388,8 @@ export function refreshAnalysis(root, s, v, tracks, now) {
   replaceContent('.stamp')
   replaceContent('.inspector>.section')
   replaceContent('.filter>small')
-  const ident = root.querySelector('.ident'),
-    fresh = desired.querySelector('.ident')
+  const ident = root.querySelector('.ident')!,
+    fresh = desired.querySelector('.ident')!
   if (!!ident.querySelector('.section') !== !!fresh.querySelector('.section')) {
     replaceContent('.ident')
     replaceContent('.telemetry')
@@ -383,7 +399,8 @@ export function refreshAnalysis(root, s, v, tracks, now) {
     replaceContent('.ident>span')
     replaceContent('.facts')
     replaceContent('.profile')
-    const tune = root.querySelector('[data-a="openBurst"]')
-    if (tune) tune.dataset.v = desired.querySelector('[data-a="openBurst"]').dataset.v
+    const tune = root.querySelector<HTMLButtonElement>('[data-a="openBurst"]')
+    if (tune)
+      tune.dataset.v = desired.querySelector<HTMLButtonElement>('[data-a="openBurst"]')!.dataset.v
   }
 }

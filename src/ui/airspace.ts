@@ -1,23 +1,33 @@
+import type { State } from '../domain.ts'
+import type { View } from './model.ts'
+import type { Tracks } from './analysis.ts'
 import { cities } from './cities.mjs'
 import { orange } from './spectrum.ts'
 
+type Center = State['center']
+type Projection = ReturnType<typeof project>
+type Camera = { from: number; to: number; value: number; start: number }
+type Traffic = ReturnType<typeof trafficLayer>
+type Labels = ReturnType<typeof measureCities>
+type Canvas = CanvasRenderingContext2D
+
 // Project once into local nautical miles. Pan, scale and viewport placement
 // apply the same affine transform to the chart, aircraft and five-minute trails.
-export function coordinates(center) {
+export function coordinates(center: Center) {
   const east = 60 * Math.max(0.01, Math.cos((center.lat * Math.PI) / 180))
-  const offset = (lat, lon) => [
+  const offset = (lat: number, lon: number): [number, number] => [
     (((lon - center.lon + 540) % 360) - 180) * east,
     (center.lat - lat) * 60
   ]
   return { east, offset }
 }
-export function project(center, zoom, w, h) {
+export function project(center: Center, zoom: number, w: number, h: number) {
   const { east, offset } = coordinates(center)
   const nm = (w * zoom) / (1.48 * 0.674 * 60)
   return {
     nm,
     chartWidth: 1.48 * nm * east,
-    point: (lat, lon) => {
+    point: (lat: number, lon: number): [number, number] => {
       const [x, y] = offset(lat, lon)
       return [w / 2 + x * nm, h / 2 + y * nm]
     }
@@ -26,7 +36,12 @@ export function project(center, zoom, w, h) {
 
 // Interpolate in octaves. A retarget uses the last displayed scale, so quick
 // reversals never wait behind a queue of unfinished animations.
-export function advanceZoom(previous, target, time, immediate = false) {
+export function advanceZoom(
+  previous: Camera | undefined,
+  target: number,
+  time: number,
+  immediate = false
+) {
   if (!previous || immediate) return { from: target, to: target, value: target, start: time }
   if (previous.to === target && previous.value === target) return previous
   const { from, start } = previous.to === target ? previous : { from: previous.value, start: time }
@@ -35,7 +50,7 @@ export function advanceZoom(previous, target, time, immediate = false) {
   return { from, to: target, value, start }
 }
 
-const place = (city, lon, lat, rank = 0) => ({
+const place = (city: string, lon: number, lat: number, rank = 0) => ({
   name: city.toUpperCase(),
   lat,
   lon,
@@ -46,19 +61,19 @@ const place = (city, lon, lat, rank = 0) => ({
     'px "Segoe UI", Arial, sans-serif',
   spacing: (rank ? 2.3 : 1.6) + 'px'
 })
-const places = cities.map((args) => place(...args))
-function label(c, p) {
+const places = cities.map((city) => place(...city))
+function label(c: Canvas, p: ReturnType<typeof place>) {
   c.font = p.font
   c.letterSpacing = p.spacing
 }
-function measureCities(c) {
+function measureCities(c: Canvas) {
   return places.map((p) => {
     label(c, p)
     return { ...p, width: c.measureText(p.name).width }
   })
 }
-function drawCities(c, labels, point, w, h) {
-  const used = []
+function drawCities(c: Canvas, labels: Labels, point: Projection['point'], w: number, h: number) {
+  const used: [number, number, number][] = []
   c.save()
   c.textBaseline = 'middle'
   c.textAlign = 'left'
@@ -87,7 +102,14 @@ function drawCities(c, labels, point, w, h) {
   }
   c.restore()
 }
-function instruments(c, w, h, { point, nm }, zoom, rings) {
+function instruments(
+  c: Canvas,
+  w: number,
+  h: number,
+  { point, nm }: Projection,
+  zoom: number,
+  rings: boolean
+) {
   if (rings) {
     c.save()
     c.textAlign = 'center'
@@ -120,7 +142,7 @@ function instruments(c, w, h, { point, nm }, zoom, rings) {
       [47.91, -122.28, 'PAE'],
       [47.53, -122.3, 'BFI'],
       [47.27, -122.58, 'TIW']
-    ]) {
+    ] as const) {
       const [x, y] = point(lat, lon)
       c.fillStyle = '#a6bbc9'
       c.fillRect(x - 2, y - 3, 4, 8)
@@ -130,13 +152,13 @@ function instruments(c, w, h, { point, nm }, zoom, rings) {
     }
 }
 
-function trafficLayer(el, s, tracks) {
+function trafficLayer(el: HTMLCanvasElement, s: State, tracks: Tracks) {
   const { offset } = coordinates(s.center)
   const flights = new Map(s.flights.map((f) => [f.hex, f]))
   const contacts = []
-  for (const button of el.parentNode.querySelectorAll('.contact')) {
-    const f = flights.get(button.dataset.v)
-    if (!f || !Number.isFinite(f.lat) || !Number.isFinite(f.lon)) {
+  for (const button of el.parentElement!.querySelectorAll<HTMLButtonElement>('.contact')) {
+    const f = flights.get(button.dataset.v ?? '')
+    if (!f || f.lat == null || f.lon == null) {
       button.hidden = true
       continue
     }
@@ -146,7 +168,7 @@ function trafficLayer(el, s, tracks) {
     if (path) {
       let last = -Infinity
       for (const p of trail) {
-        if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue
+        if (p.lat == null || p.lon == null) continue
         const [u, v] = offset(p.lat, p.lon)
         if (p.seen - last > 12000) path.moveTo(u, v)
         else path.lineTo(u, v)
@@ -157,7 +179,14 @@ function trafficLayer(el, s, tracks) {
   }
   return { flights: s.flights, center: s.center, contacts }
 }
-function drawTraffic(c, w, h, nm, contacts, selected) {
+function drawTraffic(
+  c: Canvas,
+  w: number,
+  h: number,
+  nm: number,
+  contacts: Traffic['contacts'],
+  selected: string | undefined
+) {
   c.save()
   c.translate(w / 2, h / 2)
   c.scale(nm, nm)
@@ -181,12 +210,12 @@ function drawTraffic(c, w, h, nm, contacts, selected) {
 
 // Resizing the backing store discards the GPU texture. Allocate in physical
 // pixel blocks and let the viewport clip a modest overhang during a drag.
-export function allocation(pixels, current) {
+export function allocation(pixels: number, current: number) {
   if (current >= pixels && current - pixels < 768) return current
   return Math.ceil(pixels / 256) * 256
 }
-function viewport(el) {
-  const { width: w, height: h } = el.parentNode.getBoundingClientRect()
+function viewport(el: HTMLCanvasElement): [Canvas, number, number] {
+  const { width: w, height: h } = el.parentElement!.getBoundingClientRect()
   const d = Math.min(devicePixelRatio, 2)
   const width = allocation(Math.ceil(w * d), el.width)
   const height = allocation(Math.ceil(h * d), el.height)
@@ -196,7 +225,7 @@ function viewport(el) {
     cssHeight = height / d + 'px'
   if (el.style.width !== cssWidth) el.style.width = cssWidth
   if (el.style.height !== cssHeight) el.style.height = cssHeight
-  const c = el.getContext('2d')
+  const c = el.getContext('2d')!
   c.setTransform(d, 0, 0, d, 0, 0)
   return [c, w, h]
 }
@@ -205,9 +234,9 @@ function viewport(el) {
 // needs a new raster when the viewport or a track changes.
 export function flightMap() {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  const layers = new WeakMap()
-  let labels
-  return (el, s, v, tracks, time) => {
+  const layers = new WeakMap<HTMLCanvasElement, { camera: Camera; traffic: Traffic }>()
+  let labels: Labels | undefined
+  return (el: HTMLCanvasElement, s: State, v: View, tracks: Tracks, time: number) => {
     const last = layers.get(el)
     const camera = advanceZoom(last?.camera, v.mapZoom, time, reduced.matches)
     const zoom = camera.value
@@ -219,6 +248,7 @@ export function flightMap() {
     const width = projection.chartWidth
     const height = w * zoom * 1.4
     const image = el.previousElementSibling
+    if (!(image instanceof HTMLImageElement)) return false
     const outside = x + width / 2 < 0 || x - width / 2 > w || y + height / 2 < 0 || y - height / 2 > h
     image.hidden = outside
     c.clearRect(0, 0, w + 1, h + 1)

@@ -5,7 +5,7 @@ import { faxReceiver, faxWidth, integrator, lineOffset, nearPeak } from '../inst
 import { measure, spectrum } from '../spectrum.ts'
 import { detections } from '../model.ts'
 import { button } from '../messages.ts'
-import { project } from '../airspace.mjs'
+import { project } from '../airspace.ts'
 import { initialView, update } from '../model.ts'
 import { previewMemories, mergeMemories } from '../memories.ts'
 
