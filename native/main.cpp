@@ -1,5 +1,6 @@
 #include "worker.hpp"
 #include "rtl.hpp"
+#include "soapy.hpp"
 #include <fcntl.h>
 #include <io.h>
 
@@ -31,6 +32,7 @@ int wmain(int argc, wchar_t** argv) {
         auto options = bandshift::parse(argc, argv);
         if (options.source == "stdin") bandshift::replay(options);
         else if (options.source == "rtl") bandshift::capture<bandshift::Rtl>(options);
+        else if (options.source == "soapy") bandshift::capture<bandshift::Soapy>(options);
         else throw std::runtime_error("unsupported source");
         return 0;
     } catch (const std::exception& e) {
