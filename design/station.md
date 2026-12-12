@@ -1,6 +1,7 @@
 # bandshift / proposed station
 
-**design 01 · architecture proposal**  
+**design 01 · architecture proposal**
+
 this is the original proposal. see the [release overview](../README.md) and [receive chains](../docs/radio.md) for shipped behavior. the initial release owns a single active receive chain per profile with an optional separate sbs feed. multi-channel scheduling, cross-platform packaging and benchmark targets below remain design work.
 
 one headless station per profile. the desktop and cli are peers. a recording, sweep or decoder belongs to the station and can outlive both clients. only the station owns a physical receiver. the initial scope is receive-only.

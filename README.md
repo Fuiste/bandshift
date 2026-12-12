@@ -1,29 +1,151 @@
 # bandshift
 
-a receive-only radio workstation. **design review 01** · working name · no release yet.
+a receive-only radio workstation for windows x64. tune a broadcast, rewind the last minute, look for repeating bursts or switch the receiver to 1090 mhz and follow aircraft. the electron desktop and command line control the same local station.
 
-[open the console](design/index.html) locally in a chromium browser. no installation or server. the plots, receivers, readings, aircraft, memories and recordings are examples. the preview makes no network requests, plays no audio, touches no radio and forgets changes on reload.
+**[windows installer](https://github.com/Fuiste/bandshift/releases/download/v0.1.0/bandshift-0.1.0-windows-x64-setup.exe)** · [portable zip](https://github.com/Fuiste/bandshift/releases/download/v0.1.0/bandshift-0.1.0-windows-x64.zip) · [sha-256 checksums](https://github.com/Fuiste/bandshift/releases/download/v0.1.0/SHA256SUMS.txt) · [all releases](https://github.com/Fuiste/bandshift/releases)
 
-## take a lap
+![bandshift receiving live wideband fm on a nooelec at 94.9 mhz, with the spectrum, waterfall, gain and audio history visible](docs/screenshots/receiver.png)
 
-1. **receiver** · start on [kuow at 94.9](https://www.kuow.org/stream). drag the dial, click a peak, or press `f` to enter a frequency. try a shortwave memory to see the input path change. freeze the plot independently of audio. start a recording, then save the last 30 seconds.
-2. **flights** · select a plane over puget sound. inspect its speed, altitude and track, then pin the observation. press **start ads-b**. cancel once to keep recording. accept to close the clip and switch the tuner. restore the previous channel when done.
-3. **signal hunt** · inspect the 433 mhz sample. raise the minimum signal-to-noise ratio, select a burst and compare its interval with other candidates. log the find or take it to the receiver. the pattern alone doesn't identify the transmitter.
-4. **lab** · choose a field experiment. each plate gives a starting frequency, antenna and intended result. **try frequency** opens the receiver. the six decoder workflows are proposals.
-5. **logbook** · return to a saved frequency or jump to its aircraft. a saved marker describes an observation. a future i/q file would allow demodulating it again.
+*live reception on a nooelec nesdr smart v5. the station name comes from a saved memory. the flight and hunt examples below use the built-in simulator.*
 
-press `1`–`5` to navigate, `ctrl+k` for commands or `?` for shortcuts. the input selector also has example soapysdr and network profiles. switch to the remote profile and try ads-b to test a capability mismatch.
+## install and listen
 
-## review decisions
+1. download the installer and run it for your windows account, or extract the **entire** portable zip and open `Bandshift.exe`. both include the station, cli, native dsp worker and desktop. no node installation is needed. the binaries are unsigned. compare `Get-FileHash .\bandshift-0.1.0-windows-x64-setup.exe -Algorithm SHA256` with the published sums.
+2. close other apps using the same tuner. if your rtl-sdr already works in sdr++ or adsb1090, bandshift checks their usual windows locations for `rtlsdr.dll`. usb drivers and vendor libraries are separate. see [receiver setup](docs/radio.md#select-an-input) for search paths and overrides.
+3. on first launch a lone rtl receiver is selected and idle. click **start** or press **space**. to try it without hardware, open the source selector at upper right and choose **demo**. selecting an input starts it.
+4. press **f** to enter a frequency in mhz. try a local fm station in **wfm**. the included memories are seattle examples. use **memories → import** to preview and merge an sdr++ bookmark file.
+5. press **stop** in the bottom bar to give the tuner back to other apps. **closing the window leaves the station and any recording running.** to exit the background station too, run `bin\bandshift.cmd station shutdown` from the app folder.
 
-- one persistent receiver and five workspaces. changing workspace never changes what the antenna is receiving.
-- ivory carries the current reading. slate holds context and history. orange marks selection, passband and actions. labels, cursor geometry and the active tab rule carry the same distinctions without color.
-- the [station design](design/station.md) specifies the functional core, effect v4 boundary, cli, receiver ownership, failure handling and proposed performance checks.
+### choose an input
 
-the mock is a disposable interaction model. it uses a pure transition function plus a small browser interpreter to make the decisions reviewable before implementing the station.
+| source | what you need |
+| --- | --- |
+| rtl-sdr | a compatible usb setup and x64 `rtlsdr.dll` plus its dependencies. set `BANDSHIFT_RTL_DLL` to the full dll path to override detection. the [nesdr v5](https://support.nooelec.com/hc/en-us/articles/10470422657047-NESDR-SMArt-v5-FAQ) supports direct q sampling for hf. check your model and antenna. |
+| soapysdr | a 0.8 runtime, a device module and a receiver supporting 2.4 ms/s cf32 on rx channel zero. set `BANDSHIFT_SOAPY_DLL` if needed. |
+| rtl_tcp | a trusted `host:port`. the stream has no tune readback. the requested frequency is marked unverified. |
+| i/q file | interleaved unsigned 8-bit i/q at 2.4 ms/s. choose a sigmf data file with its metadata alongside, or enter the original center for raw uc8. replay runs once at real speed. |
+| demo | generated spectrum, test tone, flight tracks and bursts. no hardware required. |
 
-## provenance
+configure files, device filters and network feeds from the source menu. restart the **station** after changing driver environment variables. the [radio guide](docs/radio.md) includes filter widths, gain, driver details and sample formats.
 
-original interface, icons and lab plates. [map credits](design/sound.js) cover generalized usgs data. relief, textures, aircraft and pulse trains are illustrative. bundled fonts carry their licenses for [anton](design/fonts/anton-OFL.txt), [barlow](design/fonts/barlow-OFL.txt) and [source code pro](design/fonts/sourcecodepro-OFL.txt).
+## at the console
 
-the example input path follows [nooelec’s v5 faq](https://support.nooelec.com/hc/en-us/articles/10470422657047-NESDR-SMArt-v5-FAQ). field references include the [coast guard channel table](https://navcen.uscg.gov/us-vhf-channel-information) and [pacific weather fax schedule](https://ocean.weather.gov/shtml/pacsch.php/1000). suggested frequencies do not imply current reception or an active broadcast.
+**1 · receiver** — am, wide and narrow fm, usb, lsb and cw. click the spectrum to tune, change the filter and squelch, hold peaks or freeze the display while reception continues. scrub up to 60 seconds of local audio history. **30s** saves up to the last 30 seconds of live audio. **rec** writes a 48 khz mono wav. use **ctrl+k** for raw i/q recording.
+
+**2 · flights** — decode 1090 mhz ads-b df17 reports locally. select an aircraft for altitude history, speed, course and climb rate. reports without a position can still appear in the list. set the map center from the plot. the offline puget sound illustration gives way to a range plot outside its coverage.
+
+![simulated aircraft and a selected track over the offline puget sound map](docs/screenshots/flights.png)
+
+the station runs one active receive chain per profile. opening a tab leaves the radio alone. starting local ads-b during fm playback offers a handoff, including the effect on recordings. **restore** recalls your listening settings. for flights alongside audio, set an independent sbs / basestation feed from a separate decoder. use trusted endpoints for both network inputs.
+
+**3 · signal hunt** — scan a window up to 2.4 mhz wide. inspect 90 seconds of activity, narrow the list by signal-to-noise ratio and pin a burst to the logbook. the detector estimates frequency, duration and recurrence. nearby peaks can merge.
+
+![signal hunt showing recurring synthetic pulses, their intervals and measured strength](docs/screenshots/hunt.png)
+
+**4 · lab** — listen on both ais channels, align a 120-line-per-minute weather fax and save a png, plot carrier drift during a satellite pass, decode acurite 00592txr sensors, compare averaged 21 cm spectra or keep a shortwave listening log. the drift and hydrogen instruments export csv. pass prediction and calibrated radio astronomy are outside this release.
+
+![the six radio projects in the lab, with ship traffic selected](docs/screenshots/lab.png)
+
+**5 · logbook** — revisit a marker, inspect a pinned observation, preview the first minute of a wav, or replay a saved sigmf capture. save observations and export instrument plots before replay ends or you change inputs.
+
+| keys | action |
+| --- | --- |
+| `1`–`5` · `ctrl+k` · `?` | switch workspace · commands · shortcuts |
+| `f` · arrow keys | enter mhz · step the receiver |
+| `space` · `m` · `p` | start or pause/resume audio · mute · freeze the plot |
+| `r` · `l` · `esc` | record or finish · listening note · leave expanded view |
+
+## command line
+
+open powershell in the folder containing `Bandshift.exe`. the cli uses the bundled runtime and connects to the same **home** profile as the desktop. either client starts the station on demand. frequency and bandwidth arguments are **integer hz**.
+
+~~~powershell
+$bs = (Resolve-Path .\bin\bandshift.cmd).Path
+& $bs --help
+& $bs sources list
+& $bs status --json
+& $bs tune 94900000 --mode wfm --source rtl:0
+& $bs spectrum watch --ndjson --limit 3
+~~~
+
+use an id from `sources list` or replace `rtl:0` with `demo`. the cli tunes the station. open the desktop to hear it, or pipe `audio pipe` to a player that accepts signed 16-bit little-endian mono pcm at 48 khz.
+
+### review a handoff
+
+a command that would interrupt a job, change sources, switch signal paths or end a recording returns a plan and exits with code 2. request a plan explicitly to inspect it before committing. check the impacts first.
+
+~~~powershell
+$plan = & $bs flights start --plan --json | ConvertFrom-Json
+$plan.impacts
+$plan.config
+~~~
+
+to accept that exact plan, run the following in the same shell. if another client has changed the station, request a fresh plan.
+
+~~~powershell
+& $bs apply $plan.id --revision $plan.revision
+& $bs flights list --json
+& $bs stop
+& $bs station shutdown
+~~~
+
+### useful commands
+
+| after `& $bs` | result |
+| --- | --- |
+| `tune 14230000 --mode usb --direct` | try 20 m on a compatible direct-q receiver |
+| `hunt start --center 433920000 --span 800000` | look for bursts in an 800 khz window |
+| `inputs set --sbs 127.0.0.1:30003` | follow an independent feed until disabled with `inputs set --sbs off` |
+| `return --plan` | preview restoring the previous listening setup |
+| `clip` · `record audio` · `record iq` · `record stop` | save recent audio or control recording |
+| `inputs set --file .\sample.sigmf-data` then `replay --mode am` | configure a capture and replay it in am |
+| `memory import .\bookmarks.json` | preview changes, add `--merge` to save new memories |
+| `events --after 0` · `station watch --ndjson` | read the journal of station changes or follow current state |
+| `serve --profile bench` | run a separate foreground station. pass `--profile bench` to either client to join it |
+
+### files and troubleshooting
+
+- the default profile lives at `%LOCALAPPDATA%\Bandshift\stations\home`. keep its `station.key` private. `session.sqlite` holds settings, receipts and history. set `BANDSHIFT_HOME` on both clients before starting a station to relocate the profile root.
+- recordings go in the profile’s `captures` folder. raw i/q uses **288 mb per minute**. each recording is capped at 8 gib for i/q or 2 gib for wav, subject to available space. keep each sigmf metadata file with its data. starting or ending raw capture reopens the receiver.
+- **device missing or busy** — check the x64 dll and usb setup, stop the other receiver app and rescan. after changing driver paths, shut down the station and relaunch from the updated environment.
+- **silent audio** — choose a listening mode, press play, check mute and move the squelch threshold lower. for hf check direct sampling support and the antenna. try demo to isolate the playback path.
+- **empty map** — verify the selected input, the antenna and your map center. an address alone cannot locate an aircraft. local fixes need compatible airborne position messages. use the simulation to explore the map without reception.
+
+## build from source
+
+use windows x64, node.js 24.16 or later, pnpm 12.17.0 and [zig 0.13.0](https://ziglang.org/download/0.13.0/release-notes.html). put zig on the path or set `ZIG` to its absolute executable path. the initial build downloads the electron distribution.
+
+~~~powershell
+git clone https://github.com/Fuiste/bandshift.git
+cd bandshift
+pnpm install --frozen-lockfile
+pnpm run build
+node scripts/native.mjs --test
+pnpm test
+pnpm start
+~~~
+
+use `node dist/cli.cjs --help` for the development cli. `pnpm run package` builds the installer and portable zip under `release\`. stop any development station before testing an installed build on the same profile.
+
+### how it works
+
+- [domain](src/domain.ts) defines the command schema, pure tuning decisions and state transitions. [signal](src/signal.ts) folds peaks into bursts and reconciles aircraft reports. the [renderer model](src/ui/model.mjs) keeps window-local interaction state separate.
+- [station](src/station.ts) uses effect v4 layers, scoped resources and serialized commands. the desktop and cli share a versioned, authenticated [local pipe](src/protocol.ts). the [store](src/store.ts) commits event patches, receipts and snapshots in sqlite.
+- the [native worker](native/main.cpp) keeps sample processing out of the js event loop. it performs filtering, demodulation, fft and protocol decoding. clients receive spectrum and audio frames. raw samples cross the worker boundary for recording on request.
+- the [original design](design/station.md) also discusses future multi-channel planning. this release handles one active tuner per profile and an optional sbs feed.
+
+### verification
+
+| path | exercised for 0.1.0 |
+| --- | --- |
+| windows x64 + physical nesdr smart v5 | fm spectrum and wav recording, am and hf direct-q reception path, nfm, retuning, i/q capture, 433.92 mhz burst detection and 1090 mhz reception |
+| flight decoding | live aircraft reports and replay of a local 75-second capture with 28 crc-valid df17 frames and eight position fixes |
+| desktop and cli | packaged app, cross-client retuning, handoff, recording, closing the desktop with the station active, shutdown and extracted portable cli |
+| driver fixtures and loopback | soapysdr, rtl_tcp and sbs. physical qualification was limited to the nooelec |
+| generated signals and fixtures | six demodulators, squelch, decoder checks, ais, weather sensor frames and lab instruments. live lab reception remains antenna and signal dependent |
+
+## credits
+
+original console artwork, icons and project plates. [map credits](design/sound.js) cover generalized usgs data. relief is illustrative. bundled font licenses cover [anton](design/fonts/anton-OFL.txt), [barlow](design/fonts/barlow-OFL.txt) and [source code pro](design/fonts/sourcecodepro-OFL.txt). the package includes electron and effect notices.
+
+field references include the [coast guard channel table](https://navcen.uscg.gov/us-vhf-channel-information) and [pacific weather fax schedule](https://ocean.weather.gov/shtml/pacsch.php/1000). the example frequencies do not imply an active transmission.
