@@ -2,31 +2,80 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseBookmarks, previewBookmarks } from '../src/import.ts'
 import { defaultConfig, defaults, initialBank, type Command } from '../src/domain.ts'
-import { parse, execute, formatStream } from '../src/cli.ts'
+import { makeCli } from '../src/cli.ts'
+import { StationClient } from '../src/client.ts'
+import { project } from '../src/cli/stream.ts'
+import { decodeReplyEffect, type Snapshot, type StationEvent } from '../src/contract.ts'
+import { ReviewRequired } from '../src/cli/operations.ts'
+import { Effect, Layer, Stdio, Stream, Sink } from 'effect'
+import * as NodeServices from '@effect/platform-node/NodeServices'
 import { mkdtemp, writeFile, readFile, unlink, rmdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
-function fixture(impacts: readonly string[] = []) {
-  const calls: Command[] = []
-  const send = async (command: Command) => {
-    calls.push(command)
-    if (command.op === 'plan')
-      return { id: 'review', revision: 7, config: { ...defaultConfig, ...command.config }, impacts }
-    return {
-      ...defaults,
-      revision: 7,
-      previous: defaultConfig,
-      inputs: { ...defaults.inputs, file: 'demo.uc8', fileHz: 95500000 }
-    }
-  }
-  return { calls, run: async (...args: string[]) => execute(parse(args), send) }
+const snapshot: Snapshot = {
+  ...defaults,
+  revision: 7,
+  previous: defaultConfig,
+  inputs: { ...defaults.inputs, file: 'demo.uc8', fileHz: 95500000 },
+  running: true,
+  device: 'demo',
+  recording: null,
+  error: null,
+  sources: [],
+  drops: 0,
+  frames: 1,
+  feed: 'off',
+  sensors: [],
+  vessels: [],
+  flights: [],
+  bursts: []
+}
+function fixture(
+  impacts: readonly string[] = [],
+  state: Snapshot = snapshot,
+  events: readonly StationEvent[] = []
+) {
+  const calls: Command[] = [],
+    profiles: string[] = [],
+    chunks: (string | Uint8Array)[] = []
+  const client = StationClient.of({
+    request: (command) =>
+      Effect.suspend(() => {
+        calls.push(command)
+        return decodeReplyEffect(
+          command,
+          command.op === 'plan'
+            ? { id: 'review', revision: 7, config: { ...defaultConfig, ...command.config }, impacts }
+            : state
+        ).pipe(Effect.orDie)
+      }),
+    events: Stream.fromIterable(events)
+  })
+  const cli = makeCli((profile) => {
+    profiles.push(profile)
+    return Layer.succeed(StationClient, client)
+  })
+  const stdio = Stdio.layerTest({
+    stdout: () =>
+      Sink.forEach((item: string | Uint8Array) =>
+        Effect.sync(() => {
+          chunks.push(item)
+        })
+      )
+  })
+  const run = (...args: string[]) =>
+    Effect.runPromise(cli(args).pipe(Effect.provide(stdio), Effect.provide(NodeServices.layer)))
+  return { calls, chunks, profiles, run }
 }
 
 test('same station and revision serve planned and auto-applied tuning', async () => {
   const f = fixture()
-  assert.equal(parse(['status']).profile, 'home')
-  assert.equal(parse(['--profile', 'field', 'status']).profile, 'field')
+  const profiles = fixture()
+  await profiles.run('status')
+  await profiles.run('--profile', 'field', 'status')
+  await profiles.run('status', '--profile', 'other')
+  assert.deepEqual(profiles.profiles, ['home', 'field', 'other'])
   await f.run(
     'tune',
     '94900000',
@@ -53,11 +102,11 @@ test('same station and revision serve planned and auto-applied tuning', async ()
 
 test('handoff needs a reviewed plan and a revision', async () => {
   const f = fixture(['Stop listening.'])
-  const receipt = await f.run('flights', 'start')
-  assert.equal(receipt.conflict, true)
+  await assert.rejects(f.run('flights', 'start'), ReviewRequired)
+  assert.deepEqual(JSON.parse(String(f.chunks[0])).impacts, ['Stop listening.'])
   assert.deepEqual(f.calls, [{ op: 'plan', config: { job: 'adsb' } }])
-  await assert.rejects(f.run('apply', 'review'), /revision/)
-  await assert.rejects(f.run('apply', 'review', '--revision', '3', '--force'), /Missing|Unexpected/)
+  await assert.rejects(f.run('apply', 'review'))
+  await assert.rejects(f.run('apply', 'review', '--revision', '3', '--force'))
   await f.run('apply', 'review', '--revision', '7')
   assert.deepEqual(f.calls.slice(1), [{ op: 'apply', id: 'review', revision: 7 }])
 })
@@ -74,8 +123,8 @@ test('invalid commands never reach the receiver', async () => {
     'record audio --bad 3'
   ])
     await assert.rejects(f.run(...command.split(' ')))
-  assert.throws(() => parse(['status', '--profile', '../admin']))
-  assert.throws(() => parse(['station', 'shutdown', '--json', '--json']))
+  await assert.rejects(f.run('status', '--profile', '../admin'))
+  await assert.rejects(f.run('station', 'shutdown', '--json', '--json'))
   assert.deepEqual(f.calls, [])
 })
 
@@ -91,14 +140,18 @@ test('replay and return plan against the configured input, with no implicit writ
   ])
 })
 
-test('audio and spectrum subscriptions are disjoint', () => {
+test('audio and spectrum subscriptions are disjoint and terminate after matching events', async () => {
   const pcm = Buffer.from([10, 0, 255, 7])
   const spectrum = { type: 'spectrum', peak: -21, bins: pcm } as const
-  assert.equal(formatStream('audio pipe', spectrum), undefined)
-  assert.equal(formatStream('flights watch', { type: 'audio', pcm }), undefined)
-  assert.deepEqual(formatStream('spectrum watch', spectrum), { peak: -21, bins: [10, 0, 255, 7] })
-  assert.equal(formatStream('audio pipe', { type: 'audio', pcm }), pcm)
-  assert.throws(() => formatStream('station watch', { type: 'error', message: 'detached' }), /detached/)
+  const audio = { type: 'audio', pcm } as const
+  assert.equal(project('audio', spectrum), undefined)
+  assert.equal(project('flights', audio), undefined)
+  assert.deepEqual(project('spectrum', spectrum), { peak: -21, bins: Array.from(pcm) })
+  assert.equal(project('audio', audio), pcm)
+  const f = fixture([], snapshot, [spectrum, audio, audio, { type: 'error', message: 'detached' }])
+  await f.run('audio', 'pipe', '--limit', '1')
+  assert.deepEqual(f.chunks, [pcm])
+  await assert.rejects(f.run('station', 'watch'), /detached/)
 })
 
 test('SBS settings and flight observations do not retune the listening job', async () => {
@@ -126,12 +179,11 @@ test('SBS settings and flight observations do not retune the listening job', asy
     flights: [{ hex: 'ABC123', origin: 'sbs' as const, seen: 1 }]
   }
   assert.equal(state.config.job, 'listen')
-  const list = await execute(parse(['flights', 'list']), async (command) => {
-    assert.equal(command.op, 'status')
-    return state
-  })
-  assert.deepEqual(list.value, state.flights)
-  assert.deepEqual(formatStream('flights watch', { type: 'status', state }), state.flights)
+  const list = fixture([], state)
+  await list.run('flights', 'list')
+  assert.deepEqual(list.calls, [{ op: 'status' }])
+  assert.deepEqual(JSON.parse(String(list.chunks[0])), state.flights)
+  assert.deepEqual(project('flights', { type: 'status', state }), state.flights)
 })
 
 test('explicit import path previews before any bank mutation and never edits the input', async () => {

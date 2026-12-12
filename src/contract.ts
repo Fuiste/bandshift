@@ -53,6 +53,3 @@ export function decodeReplyEffect(
       return readSnapshot(input)
   }
 }
-export function decodeReply<C extends Command>(command: C, input: unknown): Reply<C> {
-  return Effect.runSync(decodeReplyEffect(command, input))
-}

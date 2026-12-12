@@ -6,6 +6,7 @@
     "noUncheckedIndexedAccess": true,
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "allowJs": true,
+    "resolveJsonModule": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
