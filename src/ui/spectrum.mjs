@@ -40,7 +40,24 @@ const db = n => n * 128 / 255 - 128
 const samplePeriod = 100
 const rows = 250
 
-export function measure(bins, peak) {
+export function passband(mode,bw) {
+  if(mode==='USB') return [200,200+bw]
+  if(mode==='LSB') return [-200-bw,-200]
+  return [-bw/2,bw/2]
+}
+export function measure(bins, peak,config,rate) {
+  if(config) {
+    const [low,high]=passband(config.mode,config.bw)
+    const bin=hz=>bins.length/2+hz*bins.length/rate
+    const first=Math.ceil(bin(low))
+    const last=Math.floor(bin(high))
+    // Narrow filters may not contain a bin center. Use the nearest bin and
+    // present the FFT resolution in the readout to avoid false precision.
+    const middle=Math.round(bin((low+high)/2))
+    let strongest=0
+    for(let i=Math.min(first,middle);i<=Math.max(last,middle);i++) strongest=Math.max(strongest,bins[i])
+    peak=db(strongest)
+  }
   const histogram = new Uint16Array(256)
   for (const n of bins) histogram[n]++
   let sum = 0, mid = 0
@@ -56,12 +73,12 @@ export function spectrum() {
   let current, frozen, peak, lastStamp, palette, measurements
   const history = new Array(rows)
   function paintRow(stamp, bins) {
-    const { width, offset, band } = palette
+    const { width, offset, lo, hi } = palette
     const y = stamp % rows
     if (!bins) { brush.clearRect(0, y, width, 1); return }
     const row = brush.createImageData(width, 1)
     for (let x = 0; x < width; x++) {
-      const table = Math.abs(x - width / 2) <= band / 2 ? warm : cold
+      const table = x >= lo && x <= hi ? warm : cold
       const intensity = clamp(Math.round((db(bins[x + offset]) - palette.black) * 4.8), 0, 255)
       const rgb = table[intensity]
       row.data[x * 4] = rgb[0]
@@ -76,11 +93,14 @@ export function spectrum() {
     const { left, right, size, mid, top, base } = layout(w, h)
     const { hz, bw } = s.config
     const range = span(s, view) || 1
-    const band = clamp(bw / range * size, 2, size)
+        const [low,high]=passband(s.config.mode,bw)
+    const bandLeft = clamp(mid + low / range * size,left,right)
+    const bandRight = clamp(mid + high / range * size,left,right)
+    const band = Math.max(1,bandRight-bandLeft)
     const bins = frozen?.bins ?? current
     const width = (bins?.length || 2048) / 2 ** view.zoom
     const offset = ((bins?.length || 2048) - width) / 2
-    const bandLeft = mid - band / 2
+
     const height = h - base
     const yFor = level => clamp(-level / 110, 0, 1) * top
     const ticks = w < 820 || range < 120000 ? 8 : 12
@@ -130,7 +150,7 @@ export function spectrum() {
       c.restore()
       const stamp = frozen?.stamp ?? lastStamp
       if (!palette || palette.width !== width || palette.bw !== bw) {
-        palette = { width, offset, band: band / size * width, bw, black: measurements.floor - 9 }
+        palette = { width, offset, lo:width*(.5+low/range), hi:width*(.5+high/range), bw, black: measurements.floor - 9 }
         raster.width = width
         raster.height = rows
         for (let i = 0; i < rows; i++) paintRow(i, history[i])
@@ -163,7 +183,7 @@ export function spectrum() {
       line(c, left - 5, y, left, y, '#8194a0')
       if (i) line(c, left, y, right, y, '#8ba7b320')
     }
-    for (const x of [bandLeft, mid + band / 2]) {
+    for (const x of [bandLeft,bandRight]) {
       line(c, x, 0, x, top, '#fa69399c')
       line(c, x, base, x, h, '#fa693988')
     }
@@ -194,10 +214,10 @@ export function spectrum() {
     },
     hold(on) { frozen = on && current ? { bins: current, stamp: lastStamp } : undefined },
     clearPeak() { peak = undefined },
-    push(event, view, time) {
+    push(event, view, time, state) {
       const { bins } = event
       if (view.frozen || !bins.length) return
-      measurements = measure(bins, event.peak)
+      measurements = measure(bins, event.peak, state.config, span(state,{zoom:0}))
       current = bins
       if (view.peak) {
         if (!peak) peak = bins.slice()
@@ -215,3 +235,4 @@ export function spectrum() {
     },
   }
 }
+

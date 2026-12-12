@@ -115,7 +115,7 @@ function event(message) {
   desk.accept(message,Date.now())
   if (message.type==='audio') audio.push(message.pcm)
   if (message.type==='spectrum') {
-    scope.push(message,view,performance.now())
+    scope.push(message,view,performance.now(),state)
     if (view.page===0 && !view.frozen) repaint()
   }
 }
@@ -140,7 +140,7 @@ async function command(input,text) {
 }
 function addMemory(p) {
   const bank = [p,...state.bank.filter(q=>p.hz!==q.hz||p.mode!==q.mode)]
-  return command({op:'bank',bank},'Saved to memories')
+  return command({op:'bank',bank,revision:state.revision},'Saved to memories')
 }
 function pin() {
   if (view.page===1) {
@@ -213,7 +213,7 @@ async function action(a,v) {
     case 'memory': return addMemory(v)
     case 'mem': {
       const p=selected(s)
-      if (p) return command({op:'bank',bank:s.bank.filter(q=>q!==p)},'Removed from memories')
+      if (p) return command({op:'bank',bank:s.bank.filter(q=>q!==p),revision:s.revision},'Removed from memories')
       return open('memory')
     }
     case 'clip': return command({op:'clip'},'Audio saved to logbook')
@@ -358,4 +358,5 @@ window.addEventListener('pagehide',()=>{
   audio.close()
 },{once:true})
 dispatch('retry')
+
 

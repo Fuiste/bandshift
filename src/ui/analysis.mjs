@@ -248,11 +248,12 @@ export function burstChart(el,s,v,now) {
       previous=x
     }
     for(const e of b.events){
-      const y=top+clamp((now-e.at)/1000,0,90)*dy
+      const y=top+clamp((now-e.at)/1000-e.width,0,90)*dy
       c.fillStyle=active?orange:ivory
       c.globalAlpha=clamp(e.snr/35,.35,1)
-      c.fillRect(x-6,y,12,Math.max(1,Math.min(h-bottom-y,e.width*dy)))
+      c.fillRect(x-6,y,12,Math.max(1,Math.min(h-bottom-y,e.width*dy,top+(now-e.at)*dy/1000-y)))
     }
     c.globalAlpha=1
   })
 }
+

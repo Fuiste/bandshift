@@ -26,12 +26,12 @@ export function header(view) {
 }
 export function footer(s) {
   const d = source(s), r = s.config
-  const status = s.error ? 'Fault' : s.running ? 'Stop' : 'Start'
+  const status = s.running ? 'Stop' : 'Start'
   return `<footer>
     ${btn('power','',icon(s.running ? 'stop':'play', 13, true) + status, s.running ? 'Stop receiver' : 'Start receiver', 'power')}
     <span>${icon('receiver',15)} ${d?.id === 'demo' ? 'Simulation' : d?.id === 'file' ? 'File replay' : 'Local station'}</span>
     <span>${esc(d?.driver ?? 'No input')} · ${(d?.rate ?? 0)/1e6} MS/s</span>
-    <span class="optional" id="drops">${s.drops} dropped</span>
+    ${s.error&&s.running?btn('dialog','sources','Check input','Inspect receiver warning','power'):''}<span class="optional" id="drops">${s.drops} dropped</span>
     ${btn('page',pageFor(r.job),(s.recording ? dot+' REC · ':'')+jobs[r.job]+' / '+mhz(r.hz)+' MHz '+r.mode+icon('right',14),'View active receiver','now')}
     ${btn('dialog','shortcuts','<kbd>?</kbd> Shortcuts','','help')}</footer>`
 }
@@ -71,7 +71,7 @@ function panel(s) {
       <div class="nudge">${btn('stepBy',1,icon('up',19),'Tune up')}${btn('stepBy',-1,icon('down',19),'Tune down')}</div></div>
     </section>
     <div class="dial" role="slider" tabindex="0" aria-label="Tuning dial" title="Drag, scroll or use arrow keys to tune" aria-valuenow="${hz}" aria-valuemin="${device?.min ?? 0}" aria-valuemax="${device?.max ?? hz}">${knob(hz,step)}</div>
-    <section class="level"><div class="read"><small>${icon('bars',16,true)} Signal</small> <span>${unit('—','dBFS')}</span></div>
+    <section class="level" title="Peak FFT bin in the passband, or the nearest bin for narrow filters. Bin spacing ${Math.round(device?.rate/2048)} Hz."><div class="read"><small>${icon('bars',16,true)} Signal</small> <span>${unit('—','dBFS')}</span></div>
       <div class="led" style="--strength:0%"></div>
       <div class="scale">${['−100','−80','−60','−40','−20','0'].map(n=>'<span>'+n+'</span>').join('')}</div>
       <div class="snr" title="Estimated from the median FFT bin">SNR <b id="snr">—</b> <span>Floor <b id="floor">—</b></span></div>
@@ -116,7 +116,7 @@ export function receiver(s,v,audio) {
       <h1>${jobs[r.job]} ${s.running?'in progress':'stopped'}</h1><p>${s.error ? esc(s.error) : 'Receiver set to '+mhz(r.hz)+' MHz.'} ${target?'Restore '+mhz(target)+' MHz to return to listening.':''}</p>
       <div>${btn('page',pageFor(r.job),'View '+jobs[r.job],'','outlined')}${btn('return','',icon('restore')+' Restore receiver','','primary')}</div></section></main>`
   }
-  const standby = !s.running || s.error ? `<div class="standby"><div><small>${s.error?'Station error':'Receiver stopped'}</small>
+  const standby = !s.running ? `<div class="standby"><div><small>${s.error?'Station error':'Receiver stopped'}</small>
     ${s.error ? '<p>'+esc(s.error)+'</p>' : ''}<div>
     ${btn('power','',icon(s.running?'stop':'play',17,true)+(s.running?' Release receiver':' Start receiver'),'','primary')}
     ${btn('dialog','sources','Select input','','outlined')}</div></div></div>` : ''
@@ -124,4 +124,5 @@ export function receiver(s,v,audio) {
     <div class="scope"><canvas id="spectrum" aria-label="Spectrum and waterfall. Select to tune."></canvas><div class="cursor"></div>${standby}</div>
     ${transport(s,audio)}</article>${side(s)}</main>`
 }
+
 

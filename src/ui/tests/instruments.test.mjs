@@ -84,3 +84,13 @@ test('burst inspector filters by time and threshold without manufacturing pulses
   assert.equal(selected.events.length,2)
   assert.equal(detections({bursts},initialView,200000).selected,undefined)
 })
+test('the signal meter follows the selected sideband, independent of a stronger neighbor',()=>{
+ const bins=new Uint8Array(2048).fill(64)
+ bins[1023]=170
+ bins[1025]=195
+ bins[998]=255
+ const read=mode=>measure(bins,0,{mode,bw:2700},2400000).peak
+ assert.equal(read('LSB'),170*128/255-128)
+ assert.equal(read('USB'),195*128/255-128)
+ assert.equal(read('AM'),read('USB'))
+})

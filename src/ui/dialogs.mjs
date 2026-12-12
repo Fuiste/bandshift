@@ -36,7 +36,7 @@ export function popup(s, dialog) {
       `<div class="chooser">${text('Raw I/Q · UC8, 2.4 MS/s','file',s.inputs.file,2048)}${btn('browse','','Browse','','outlined')}</div>`+
       frequency(s.inputs.fileHz,'fileHz'),'Save inputs'))
     case 'center':return modal('Map center',form('center',
-      `<label><small>Latitude / ° north</small><input name="lat" type="number" step="any" min="-90" max="90" value="${s.center.lat}" required autofocus></label>
+      `<label><small>Latitude / ° north</small><input name="lat" type="number" step="any" min="-85" max="85" value="${s.center.lat}" required autofocus></label>
        <label><small>Longitude / ° east</small><input name="lon" type="number" step="any" min="-180" max="180" value="${s.center.lon}" required></label>
        <small>Use negative coordinates west of Greenwich. The offline map covers Puget Sound. Other locations use a range plot.</small>`,'Set center'))
     case 'huntRange':return modal('Signal hunt',form('huntRange',
@@ -46,7 +46,7 @@ export function popup(s, dialog) {
       btn('dialog','tune','Tune frequency <kbd>F</kbd>','','item')+
       btn('dialog','sources','Select input source '+icon('right',16),'','item')+
       btn('dialog','center','Set map center '+icon('right',16),'','item')+
-      (s.recording?btn('record','', 'Stop '+s.recording.kind+' recording','','item'):btn('dialog','iq','Record raw I/Q','','item',!s.running))+
+      (s.recording?btn('record','', 'Stop '+s.recording.kind+' recording','','item'):btn('dialog','iq','Record raw I/Q',r.source==='demo'?'Raw I/Q requires a radio or file input':'','item',!s.running || r.source==='demo'))+
       btn('dialog','shortcuts','Keyboard shortcuts <kbd>?</kbd>','','item'))
     case 'shortcuts':return modal('Keyboard shortcuts',[
       ['Change workspace','1 – 5'],['Command menu','Ctrl K'],['Tune frequency','F'],['Tune one step','← →'],['Pause audio','Space'],['Mute','M'],['Freeze display','P'],['Toggle recording','R'],['Close or unexpand','Esc']
@@ -60,3 +60,4 @@ export function popup(s, dialog) {
     case 'error':return modal('Station response',`<main><p>${esc(dialog.message)}</p>${actions(btn('dialog','sources','View sources','','primary'))}</main>`)
   }
 }
+
