@@ -1,4 +1,5 @@
 import { Context, Data, Effect, Layer, ManagedRuntime, Semaphore } from 'effect'
+import { consumeSbs } from './feed.ts'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import { statSync } from 'node:fs'
@@ -27,7 +28,11 @@ import {
 } from './radio.ts'
 import { detect, peaks, updateTrack, type Sample, type Sensor, type Vessel } from './signal.ts'
 
-export type Snapshot = State & { vessels: readonly Vessel[]; sensors: readonly Sensor[] }
+export type Snapshot = State & {
+  vessels: readonly Vessel[]
+  sensors: readonly Sensor[]
+  feed: 'off' | 'connecting' | 'connected' | 'offline'
+}
 export type StationEvent =
   | Extract<Sample, { type: 'audio' | 'spectrum' }>
   | { type: 'status'; state: Snapshot }
@@ -69,6 +74,26 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
     sensors: readonly Sensor[] = []
   const plans = new Map<string, Plan>(),
     preRoll = history()
+  let external: State['flights'] = []
+  let feed: Snapshot['feed'] = 'off'
+  let detachFeed: (() => void) | undefined
+  const setFeed = (address: string) => {
+    detachFeed?.()
+    detachFeed = undefined
+    external = []
+    feed = 'off'
+    if (address)
+      detachFeed = consumeSbs(
+        address,
+        (f) => {
+          external = updateTrack(external, { ...f, origin: 'sbs', seen: clock() }, 'hex')
+        },
+        (status) => {
+          feed = status
+        }
+      )
+  }
+  setFeed(store.value.inputs.sbs)
   const snapshot = (): Snapshot => {
     const now = clock()
     return {
@@ -79,7 +104,14 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
       device: link?.name ?? null,
       error,
       recording: capture?.info ?? null,
-      flights: flights.filter((x) => now - x.seen < 120000),
+      feed,
+      flights: [
+        ...new Map(
+          [...external, ...(feed !== 'off' && store.value.config.source === 'demo' ? [] : flights)]
+            .filter((x) => now - x.seen < 120000)
+            .map((x) => [x.hex, x])
+        ).values()
+      ],
       bursts: bursts.filter((x) => now - x.at < 90000),
       vessels: vessels.filter((x) => now - x.seen < 900000),
       sensors: sensors.filter((x) => now - x.seen < 900000),
@@ -131,7 +163,7 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
       case 'iq':
         break
       case 'adsb':
-        flights = updateTrack(flights, { ...sample, seen: clock() }, 'hex')
+        flights = updateTrack(flights, { ...sample, origin: 'local', seen: clock() }, 'hex')
         break
       case 'ais':
         vessels = updateTrack(vessels, { ...sample, seen: clock() }, 'mmsi')
@@ -289,7 +321,8 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
         const old = store.value.inputs,
           next = { ...old, ...updates }
         if (next.tcp) tcpAddress(next.tcp)
-        if (next.file) {
+        if (next.sbs) tcpAddress(next.sbs)
+        if (next.file && (old.file !== next.file || old.fileHz !== next.fileHz)) {
           if (!isAbsolute(next.file) || !statSync(next.file).isFile())
             throw Error('Select a local I/Q capture file')
           next.fileHz = sigmfCenter(next.file) ?? next.fileHz
@@ -301,6 +334,7 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
           (active === 'soapy' && old.soapy !== next.soapy)
         )
           throw Error('Stop this receiver before reconfiguring its input.')
+        if (old.sbs !== next.sbs) setFeed(next.sbs)
         return commit({ inputs: next })
       }
       case 'center':
@@ -366,7 +400,10 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
   }
   return {
     execute,
-    release,
+    release: async () => {
+      detachFeed?.()
+      await release()
+    },
     broadcast,
     drop: () => {
       drops++

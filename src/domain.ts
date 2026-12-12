@@ -50,6 +50,7 @@ const memory = S.Struct({ name: label, hz, mode })
 export type Memory = typeof memory.Type
 const inputFields = {
   tcp: S.String.check(S.isMaxLength(255)),
+  sbs: S.String.check(S.isMaxLength(255)),
   soapy: S.String.check(S.isMaxLength(512)),
   file: S.String.check(S.isMaxLength(2048)),
   fileHz: hz
@@ -72,6 +73,7 @@ export const Command = S.Union([
   S.Struct({
     op: S.Literal('inputs'),
     tcp: S.optional(inputFields.tcp),
+    sbs: S.optional(inputFields.sbs),
     soapy: S.optional(inputFields.soapy),
     file: S.optional(inputFields.file),
     fileHz: S.optional(hz)
@@ -95,6 +97,7 @@ export type Recording = Readonly<{ kind: 'audio' | 'iq'; started: number }>
 export type Entry = Memory &
   Readonly<{ id: string; kind: string; time: string; detail: string; file?: string }>
 export type Flight = Readonly<{
+  origin?: 'sbs' | 'local'
   hex: string
   callsign?: string
   lat?: number
@@ -138,7 +141,7 @@ export type Persistent = Readonly<{
 export const defaults: Persistent = {
   config: defaultConfig,
   previous: null,
-  inputs: { tcp: '127.0.0.1:1234', soapy: '', file: '', fileHz: 94900000 },
+  inputs: { sbs: '', tcp: '127.0.0.1:1234', soapy: '', file: '', fileHz: 94900000 },
   center: { lat: 47.57, lon: -122.38 },
   bank: initialBank,
   journal: []
