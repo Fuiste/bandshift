@@ -13,6 +13,7 @@ import { bench, type Sample } from './signal.ts'
 const first = (paths: (string | undefined)[]) =>
   paths.find((p): p is string => !!p && isAbsolute(p) && existsSync(p))
 const programs = join(process.env.LOCALAPPDATA ?? '', 'Programs')
+const tcpLabel = 'rtl_tcp · requested frequency unverified'
 export const libraries = () => ({
   rtl: first([
     process.env.BANDSHIFT_RTL_DLL,
@@ -82,7 +83,7 @@ export function sources(input: Inputs, devices: readonly RtlDevice[]): Source[] 
       name: 'Remote',
       model: input.tcp,
       type: 'TCP',
-      driver: 'rtl_tcp',
+      driver: tcpLabel,
       hf: false,
       min: 24000000,
       max: 1750000000,
@@ -165,14 +166,37 @@ export const tcpSettings = (c: Config) => {
 async function remoteFeed(c: Config, tcp: string, dest: Writable, signal: AbortSignal) {
   const socket = createConnection({ ...tcpAddress(tcp), signal })
   socket.setTimeout(5000, () => socket.destroy(new Error('rtl_tcp timed out')))
-  let head = Buffer.alloc(0)
+  const head = Buffer.alloc(12)
+  const settleMs = 100
+  let received = 0,
+    discarded = 0,
+    settleUntil = 0,
+    settleBytes = 0
   for await (let data of socket) {
-    if (head.length < 12) {
-      head = Buffer.concat([head, data])
-      if (head.length < 12) continue
-      if (head.toString('ascii', 0, 4) !== 'RTL0') throw Error('Expected an rtl_tcp header')
+    if (received < head.length) {
+      const taken = data.copy(head, received)
+      received += taken
+      if (received < head.length) continue
+      if (!head.subarray(0, 4).equals(Buffer.from('RTL0'))) throw Error('Expected an rtl_tcp header')
       socket.write(tcpSettings(c))
-      data = head.subarray(12)
+      // Everything in this read predates our tuning request. Also discard
+      // 100 ms of incoming samples and any backlog received in that time.
+      // rtl_tcp never confirms when the requested center takes effect.
+      discarded = data.length - taken
+      settleBytes = discarded + (2 * rate * settleMs) / 1000
+      settleUntil = performance.now() + settleMs
+      continue
+    }
+    if (settleUntil) {
+      const offset = discarded
+      discarded += data.length
+      if (discarded <= settleBytes || performance.now() < settleUntil) continue
+      // A TCP read can end between I and Q. Resume on an even byte.
+      const first = Math.max(offset, settleBytes)
+      const skip = first + (first % 2) - offset
+      if (skip === data.length) continue
+      data = data.subarray(skip)
+      settleUntil = 0
     }
     if (!dest.write(data)) await once(dest, 'drain', { signal })
   }
@@ -298,7 +322,7 @@ export async function connectRadio(
             gain: driver !== 'stdin' && typeof m.gain === 'number' ? m.gain : c.gain
           }
           identity = {
-            name: driver === 'stdin' ? (c.source === 'tcp' ? 'rtl_tcp' : 'I/Q file') : m.name,
+            name: driver === 'stdin' ? (c.source === 'tcp' ? tcpLabel : 'I/Q file') : m.name,
             config,
             close,
             retune: driver === 'stdin' ? undefined : retune

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { defaultConfig, defaults } from '../src/domain.ts'
-import { connectRadio } from '../src/radio.ts'
+import { connectRadio, sources, tcpSettings } from '../src/radio.ts'
 
 const exe = join(import.meta.dirname, '..', 'dist', 'bin', 'bandshift-dsp.exe')
 const native = {
@@ -89,3 +91,67 @@ test('stopping an in-flight replay does not signal completion or an error', nati
   await link.close()
   assert.deepEqual(notices, [])
 })
+
+test('remote sources label the requested frequency as unverified', () => {
+  const tcp = sources(defaults.inputs, []).find((s) => s.id === 'tcp')
+  assert.match(tcp!.driver, /requested frequency unverified/)
+})
+
+test(
+  'rtl_tcp discards stale samples and preserves the I/Q boundary after a split handshake',
+  native,
+  async (t) => {
+    const config = { ...defaultConfig, source: 'tcp' }
+    const request = tcpSettings(config)
+    let command = Buffer.alloc(0)
+    let peer: Socket | undefined
+    const server = createServer((socket) => {
+      peer = socket
+      socket.on('error', () => {})
+      // End the greeting one byte into a stale I/Q pair.
+      socket.write('RTL')
+      const greeting = setTimeout(
+        () => socket.write(Buffer.from([48, 0, 0, 0, 5, 0, 0, 0, 7, 170])),
+        10
+      )
+      socket.on('close', () => clearTimeout(greeting))
+      socket.on('data', (data) => {
+        command = Buffer.concat([command, typeof data === 'string' ? Buffer.from(data) : data])
+        if (command.length !== request.length) return
+        // Simulate a 100 ms queue plus the leftover stale Q byte.
+        socket.write(Buffer.alloc(480001, 170))
+        const send = setTimeout(() => socket.write(Buffer.alloc(480000, Buffer.from([23, 218]))), 200)
+        socket.on('close', () => clearTimeout(send))
+      })
+    })
+    t.after(() => {
+      peer?.destroy()
+      server.close()
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const address = server.address()
+    assert.ok(address && typeof address === 'object')
+    const input = { ...defaults.inputs, tcp: '127.0.0.1:' + address.port }
+    const frames: Buffer[] = []
+    const notices: string[] = []
+    const link = await connectRadio(
+      exe,
+      config,
+      input,
+      undefined,
+      true,
+      (sample) => {
+        if (sample.type === 'iq') frames.push(sample.data)
+      },
+      (msg) => notices.push(msg)
+    )
+    await link.close()
+    assert.deepEqual(command, request)
+    assert.match(link.name, /requested frequency unverified/)
+    assert.ok(frames.length > 0)
+    for (const frame of frames)
+      assert.ok(frame.equals(Buffer.alloc(frame.length, Buffer.from([23, 218]))))
+    assert.deepEqual(notices, [])
+  }
+)
