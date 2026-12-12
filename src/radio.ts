@@ -1,19 +1,20 @@
-import {
-  ByteSize,
-  Clock,
-  Context,
-  Deferred,
-  Effect,
-  FileSystem,
-  Layer,
-  Schema as S,
-  Stream,
-  type Scope
-} from 'effect'
+import * as ByteSize from 'effect/ByteSize'
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
+import * as Layer from 'effect/Layer'
+import * as S from 'effect/Schema'
+import type * as Scope from 'effect/Scope'
+import * as Stream from 'effect/Stream'
+import * as ChildProcess from 'effect/process/ChildProcess'
+import * as NodeChildProcessSpawner from '@effect/platform-node/NodeChildProcessSpawner'
+import * as NodePath from '@effect/platform-node/NodePath'
 import * as NodeStream from '@effect/platform-node/NodeStream'
 import { attempt, failure, fault, reason, type Fault } from './fault.ts'
 export { reason } from './fault.ts'
-import { spawn, execFile } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { isAbsolute, join, basename } from 'node:path'
 import { createConnection } from 'node:net'
 import { createInterface } from 'node:readline'
@@ -58,22 +59,48 @@ export const availability = Effect.fn('Radio.availability')(function* (input: In
 const device = S.Struct({ name: S.String, index: S.Int, serial: S.String })
 export type RtlDevice = typeof device.Type
 const decodeDevice = S.decodeUnknownEffect(S.fromJsonString(device))
+export const scanWorker = Effect.fn('Radio.scanWorker')(
+  function* (exe: string, lib: string) {
+    const child = yield* ChildProcess.make(exe, ['--list', '--source', 'rtl', '--dll', lib], {
+      windowsHide: true,
+      stdin: 'ignore',
+      stderr: 'ignore',
+      forceKillAfter: 500
+    })
+    let size = 0
+    const chunks = yield* child.stdout.pipe(
+      Stream.tap((chunk) => {
+        size += chunk.length
+        return size > 256 * 1024
+          ? Effect.fail(failure('driver', 'Device list exceeds 256 KiB'))
+          : Effect.void
+      }),
+      Stream.runCollect
+    )
+    const code = yield* child.exitCode
+    const text = Buffer.concat(chunks).toString('utf8')
+    if (code !== 0) {
+      const error = readMessage(text)
+      const message =
+        error._tag === 'Success' && error.value.type === 'error'
+          ? error.value.message.slice(0, 400)
+          : 'Device scan exited ' + code
+      return yield* failure('driver', message)
+    }
+    return yield* Effect.forEach(text.split(/\r?\n/).filter(Boolean), (line) => decodeDevice(line))
+  },
+  Effect.timeoutOrElse({
+    duration: 6000,
+    orElse: () => Effect.fail(failure('driver', 'Device scan timed out'))
+  }),
+  Effect.scoped,
+  Effect.provide(NodeChildProcessSpawner.layer.pipe(Layer.provide(NodePath.layer))),
+  Effect.mapError(fault('driver'))
+)
 export const enumerate = Effect.fn('Radio.enumerate')(function* (exe: string) {
   const lib = (yield* libraries).rtl
   if (!lib || !(yield* first([exe]))) return []
-  const text = yield* Effect.callback<string, Fault>((resume, signal) => {
-    execFile(
-      exe,
-      ['--list', '--source', 'rtl', '--dll', lib],
-      { windowsHide: true, timeout: 6000, signal },
-      (error, stdout) => {
-        resume(error ? Effect.fail(fault('driver')(error)) : Effect.succeed(stdout))
-      }
-    )
-  })
-  return yield* Effect.forEach(text.split(/\r?\n/).filter(Boolean), (line) => decodeDevice(line)).pipe(
-    Effect.mapError(fault('driver'))
-  )
+  return yield* scanWorker(exe, lib)
 })
 export function sources(
   input: Inputs,

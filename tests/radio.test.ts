@@ -9,7 +9,7 @@ import { test, type TestContext } from 'node:test'
 import { defaultConfig, defaults } from '../src/domain.ts'
 import { Effect, Exit, Scope } from 'effect'
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
-import { connectRadio as acquire, sources, tcpSettings } from '../src/radio.ts'
+import { connectRadio as acquire, scanWorker, sources, tcpSettings } from '../src/radio.ts'
 
 // Tests act as the owner of a receiver scope, just like a tuning session.
 async function connectRadio(...args: Parameters<typeof acquire>) {
@@ -32,6 +32,21 @@ const native = {
   timeout: 6000
 }
 const replay = { ...defaultConfig, source: 'file' }
+const fixtureDll = join(import.meta.dirname, '..', 'native', '.build', 'fixture.dll')
+test(
+  'a scoped scan returns the in-memory driver and exposes worker failures',
+  {
+    ...native,
+    skip: native.skip || (!existsSync(fixtureDll) && 'Build the native test fixture first')
+  },
+  async () => {
+    const scan = (dll: string) =>
+      Effect.runPromise(scanWorker(exe, dll).pipe(Effect.provide(NodeFileSystem.layer)))
+    assert.deepEqual(await scan(fixtureDll), [{ index: 0, name: 'Fixture RTL', serial: 'A123' }])
+    await assert.rejects(scan(import.meta.filename), /cannot load receiver driver/)
+  }
+)
+
 function fixture(t: TestContext, data: Buffer) {
   const file = join(tmpdir(), 'bandshift-' + randomUUID() + '.cu8')
   writeFileSync(file, data, { flag: 'wx' })
