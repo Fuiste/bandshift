@@ -97,6 +97,7 @@ dialog .item span {
 }
 .map {
   contain: strict;
+  overflow: clip;
 }
 .map .terrain {
   position: absolute;

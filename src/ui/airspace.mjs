@@ -1,5 +1,5 @@
 import { cities } from './cities.mjs'
-import { orange, frameCanvas } from './spectrum.mjs'
+import { orange } from './spectrum.mjs'
 
 // Project once into local nautical miles. Pan, scale and viewport placement
 // apply the same affine transform to the chart, aircraft and five-minute trails.
@@ -179,6 +179,28 @@ function drawTraffic(c, w, h, nm, contacts, selected) {
   c.restore()
 }
 
+// Resizing the backing store discards the GPU texture. Allocate in physical
+// pixel blocks and let the viewport clip a modest overhang during a drag.
+export function allocation(pixels, current) {
+  if (current >= pixels && current - pixels < 768) return current
+  return Math.ceil(pixels / 256) * 256
+}
+function viewport(el) {
+  const { width: w, height: h } = el.parentNode.getBoundingClientRect()
+  const d = Math.min(devicePixelRatio, 2)
+  const width = allocation(Math.ceil(w * d), el.width)
+  const height = allocation(Math.ceil(h * d), el.height)
+  if (width !== el.width) el.width = width
+  if (height !== el.height) el.height = height
+  const cssWidth = width / d + 'px',
+    cssHeight = height / d + 'px'
+  if (el.style.width !== cssWidth) el.style.width = cssWidth
+  if (el.style.height !== cssHeight) el.style.height = cssHeight
+  const c = el.getContext('2d')
+  c.setTransform(d, 0, 0, d, 0, 0)
+  return [c, w, h]
+}
+
 // Keep the offline terrain in one composited layer. Only the station overlay
 // needs a new raster when the viewport or a track changes.
 export function flightMap() {
@@ -189,7 +211,7 @@ export function flightMap() {
     const last = layers.get(el)
     const camera = advanceZoom(last?.camera, v.mapZoom, time, reduced.matches)
     const zoom = camera.value
-    const [c, w, h] = frameCanvas(el)
+    const [c, w, h] = viewport(el)
     if (!w || !h) return false
     const projection = project(s.center, zoom, w, h)
     const { point, nm } = projection

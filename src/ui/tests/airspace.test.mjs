@@ -1,8 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { project, advanceZoom } from '../airspace.mjs'
+import { project, advanceZoom, allocation } from '../airspace.mjs'
 import { initialView, update } from '../model.mjs'
 import { flightHistory } from '../analysis.mjs'
+
+test('a resize drag can reuse the surface without underallocating or retaining huge textures', () => {
+  const start = allocation(1100, 0)
+  for (let w = 800; w < 1200; w++) assert.equal(allocation(w, start), start)
+  assert.equal(allocation(512, 4096), 512)
+  assert.ok(allocation(2049, 2048) >= 2049)
+})
 
 test('zoom is time based, reversible in flight and exact at both limits', () => {
   const base = advanceZoom(undefined, 1, 0)
