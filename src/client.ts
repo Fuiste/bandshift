@@ -1,116 +1,158 @@
-import { request as http, type IncomingMessage } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { spawn } from 'node:child_process'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
+import * as NodeChildProcessSpawner from '@effect/platform-node/NodeChildProcessSpawner'
+import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
+import * as NodeHttpClient from '@effect/platform-node/NodeHttpClient'
+import * as NodePath from '@effect/platform-node/NodePath'
+import { Context, Data, Effect, Layer, Predicate, Schedule, Semaphore, Stream } from 'effect'
+import { HttpClient, HttpClientRequest as Request, type HttpClientResponse } from 'effect/http'
+import { ChildProcess } from 'effect/process'
+import { decodeReplyEffect, type Reply, type StationEvent } from './contract.ts'
 import type { Command } from './domain.ts'
 import { apiVersion, endpoint, unpack } from './protocol.ts'
-import type { StationEvent } from './station.ts'
-export type { StationEvent } from './station.ts'
-const connect = (profile: string, path: string, body?: string, id?: string) =>
-  new Promise<IncomingMessage>((resolve, reject) => {
-    const { socketPath, key } = endpoint(profile)
-    const req = http(
+
+export type { StationEvent } from './contract.ts'
+
+export class ClientError extends Data.TaggedError('ClientError')<{ message: string }> {}
+export class StationClient extends Context.Service<
+  StationClient,
+  {
+    readonly request: <C extends Command>(
+      command: C,
+      id?: string
+    ) => Effect.Effect<Reply<C>, ClientError>
+    readonly events: Stream.Stream<StationEvent, ClientError>
+  }
+>()('bandshift/StationClient') {}
+
+const failure = (message: string) => new ClientError({ message })
+const clientError = (cause: unknown) =>
+  cause instanceof ClientError ? cause : failure(cause instanceof Error ? cause.message : String(cause))
+const timeout = (duration: number) =>
+  Effect.timeoutOrElse({
+    duration,
+    orElse: () => Effect.fail(failure('Station request timed out'))
+  })
+
+// The station lives across CLI invocations. Unref explicitly transfers it
+// out of the short-lived spawner scope once the child has started.
+const launch = (profile: string) =>
+  Effect.gen(function* () {
+    const child = yield* ChildProcess.make(
+      process.execPath,
+      [join(__dirname, 'cli.cjs'), 'serve', '--profile', profile],
       {
-        socketPath,
-        path,
-        agent: false,
-        method: body ? 'POST' : 'GET',
-        headers: { authorization: 'Bearer ' + key, ...(id ? { 'x-request-id': id } : {}) }
-      },
-      (res) => {
-        req.setTimeout(0)
-        resolve(res)
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+        extendEnv: true,
+        detached: true,
+        windowsHide: true,
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'ignore'
       }
     )
-    req.setTimeout(path === '/ready' ? 900 : 30000, () =>
-      req.destroy(Error('Station request timed out'))
+    yield* child.unref
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      NodeChildProcessSpawner.layer.pipe(
+        Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))
+      )
+    ),
+    Effect.mapError(clientError)
+  )
+
+const check = Effect.fn('StationClient.check')(function* (
+  response: HttpClientResponse.HttpClientResponse
+) {
+  if (response.status === 200) return response
+  const value = yield* response.json
+  return yield* Effect.fail(
+    failure(
+      Predicate.hasProperty(value, 'error') && typeof value.error === 'string'
+        ? value.error
+        : 'Station unavailable'
     )
-    req.once('error', reject)
-    req.end(body)
+  )
+})
+
+const missing = (error: unknown) =>
+  error instanceof Error &&
+  Predicate.hasProperty(error.cause, 'code') &&
+  ['ENOENT', 'ECONNREFUSED', 'EPIPE', 'ECONNRESET', 'UND_ERR_SOCKET'].includes(String(error.cause.code))
+
+const makeClient = (key: string, start: Effect.Effect<void, ClientError>) =>
+  Effect.gen(function* () {
+    const http = (yield* HttpClient.HttpClient).pipe(
+      HttpClient.mapRequest((request) =>
+        request.pipe(Request.prependUrl('http://localhost'), Request.bearerToken(key))
+      ),
+      HttpClient.withScope
+    )
+    const ready = Effect.gen(function* () {
+      const response = yield* http.get('/ready').pipe(Effect.flatMap(check))
+      const hello = yield* response.json
+      if (!Predicate.hasProperty(hello, 'version') || hello.version !== apiVersion)
+        return yield* Effect.fail(failure('Incompatible station. Stop the previous version first.'))
+    }).pipe(Effect.scoped, timeout(900))
+    const gate = yield* Semaphore.make(1)
+    const ensure = ready.pipe(
+      Effect.catchIf(missing, () =>
+        start.pipe(
+          Effect.andThen(
+            ready.pipe(
+              Effect.retry({ schedule: Schedule.spaced(80), while: missing, times: 100 }),
+              Effect.catchIf(missing, () =>
+                Effect.fail(
+                  failure('Station start failed. Run bandshift serve in a terminal to inspect startup.')
+                )
+              )
+            )
+          )
+        )
+      ),
+      Effect.mapError(clientError),
+      gate.withPermit
+    )
+    function request<C extends Command>(command: C, id?: string): Effect.Effect<Reply<C>, ClientError> {
+      return Effect.gen(function* () {
+        if (command.op !== 'shutdown') yield* ensure
+        const requestId = id ?? (command.op === 'apply' ? 'apply-' + command.id : randomUUID())
+        const body = yield* Request.post('/command', { headers: { 'x-request-id': requestId } }).pipe(
+          Request.bodyJson(command)
+        )
+        const response = yield* http.execute(body).pipe(Effect.flatMap(check))
+        const value = yield* response.json
+        return yield* decodeReplyEffect(command, value)
+      }).pipe(Effect.scoped, timeout(30000), Effect.mapError(clientError))
+    }
+    const events = Stream.unwrap(
+      Effect.gen(function* () {
+        yield* ensure
+        const response = yield* http.get('/stream').pipe(Effect.flatMap(check), timeout(30000))
+        const push = unpack()
+        const disconnected = failure('Station disconnected')
+        return response.stream.pipe(
+          Stream.mapError(() => disconnected),
+          Stream.mapEffect((chunk) => Effect.try({ try: () => push(chunk), catch: clientError })),
+          Stream.flattenIterable,
+          Stream.concat(Stream.fail(disconnected))
+        )
+      })
+    ).pipe(Stream.mapError(clientError))
+    return StationClient.of({ request, events })
   })
-async function decode(res: IncomingMessage) {
-  let data = ''
-  res.setEncoding('utf8')
-  for await (const chunk of res) data += chunk
-  const value = JSON.parse(data)
-  if (res.statusCode !== 200) throw Error(value.error || 'Station unavailable')
-  return value
-}
-const starting = new Map<string, Promise<void>>()
-async function ready(profile: string) {
-  try {
-    const hello = await decode(await connect(profile, '/ready'))
-    if (hello.version !== apiVersion)
-      throw Error('Incompatible station. Stop the previous version first.')
-    return true
-  } catch (e) {
-    if (
-      ['ENOENT', 'ECONNREFUSED', 'EPIPE', 'ECONNRESET'].includes(
-        (e as NodeJS.ErrnoException).code ?? ''
+
+export const clientLayer = (
+  profile: string,
+  start = launch(profile)
+): Layer.Layer<StationClient, ClientError> =>
+  Layer.unwrap(
+    Effect.try({ try: () => endpoint(profile), catch: clientError }).pipe(
+      Effect.map(({ key, socketPath }) =>
+        Layer.effect(StationClient, makeClient(key, start)).pipe(
+          Layer.provide(NodeHttpClient.layerUndiciOptions({ connect: { socketPath } }))
+        )
       )
     )
-      return false
-    throw e
-  }
-}
-async function launch(profile: string) {
-  if (await ready(profile)) return
-  const cp = spawn(process.execPath, [join(__dirname, 'cli.cjs'), 'serve', '--profile', profile], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-    detached: true,
-    windowsHide: true,
-    stdio: 'ignore'
-  })
-  let failure: Error | undefined
-  cp.once('error', (e) => {
-    failure = e
-  })
-  cp.unref()
-  for (let n = 0; n < 100; n++) {
-    if (failure) throw failure
-    await delay(80)
-    if (await ready(profile)) return
-  }
-  throw Error('Station start failed. Run bandshift serve in a terminal to inspect startup.')
-}
-function ensure(profile: string) {
-  const pending = starting.get(profile)
-  if (pending) return pending
-  const start = launch(profile).finally(() => starting.delete(profile))
-  starting.set(profile, start)
-  return start
-}
-export async function request(
-  profile: string,
-  command: Command,
-  id: string = command.op === 'apply' ? 'apply-' + command.id : randomUUID()
-): Promise<unknown> {
-  if (command.op !== 'shutdown') await ensure(profile)
-  return decode(await connect(profile, '/command', JSON.stringify(command), id))
-}
-export async function subscribe(
-  profile: string,
-  callback: (event: StationEvent) => void
-): Promise<() => void> {
-  await ensure(profile)
-  const res = await connect(profile, '/stream')
-  if (res.statusCode !== 200) await decode(res)
-  let closed = false
-  const push = unpack(callback)
-  res.on('data', (chunk) => {
-    try {
-      push(chunk)
-    } catch (e) {
-      res.destroy(e as Error)
-    }
-  })
-  res.on('error', () => {})
-  res.once('close', () => {
-    if (!closed) callback({ type: 'error', message: 'Station disconnected' })
-  })
-  return () => {
-    closed = true
-    res.destroy()
-  }
-}
+  )

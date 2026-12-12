@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import type { StationEvent } from './station.ts'
+import { decodeControl, type StationEvent } from './contract.ts'
 export const apiVersion = 1
 export const profileName = (name: string) => {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/.test(name))
@@ -38,20 +38,47 @@ export function pack(e: StationEvent) {
   b.copy(out, n)
   return out
 }
-export function unpack(receive: (e: StationEvent) => void) {
-  let buffer: Buffer = Buffer.alloc(0)
-  return (data: Buffer) => {
-    buffer = buffer.length ? Buffer.concat([buffer, data]) : data
-    while (buffer.length >= 4) {
-      const size = buffer.readUInt32BE(0)
-      if (size > 8 * 1024 * 1024 || !size) throw Error('Invalid station frame length')
-      if (buffer.length < size + 4) return
-      const frame = buffer.subarray(4, size + 4)
-      buffer = buffer.subarray(size + 4)
-      if (frame[0] === 1) receive({ type: 'audio', pcm: frame.subarray(1) })
-      else if (frame[0] === 2)
-        receive({ type: 'spectrum', peak: frame.readFloatLE(1), bins: frame.subarray(5) })
-      else receive(JSON.parse(frame.toString('utf8', 1)))
+function decodeFrame(frame: Buffer): StationEvent {
+  switch (frame[0]) {
+    case 0:
+      return decodeControl(JSON.parse(frame.toString('utf8', 1)))
+    case 1:
+      if (frame.length < 3 || (frame.length - 1) % 2) throw Error('Invalid PCM frame')
+      return { type: 'audio', pcm: frame.subarray(1) }
+    case 2:
+      if (frame.length !== 2048 + 5 || !Number.isFinite(frame.readFloatLE(1)))
+        throw Error('Invalid spectrum frame')
+      return { type: 'spectrum', peak: frame.readFloatLE(1), bins: frame.subarray(5) }
+    default:
+      throw Error('Unknown station frame')
+  }
+}
+
+// One decoder per connection. Fill each split frame once even when the pipe
+// fragments large status snapshots into many small reads.
+export function unpack() {
+  const header = Buffer.allocUnsafe(4)
+  let target: Buffer = header
+  let filled = 0
+  return (chunk: Uint8Array): StationEvent[] => {
+    const events: StationEvent[] = []
+    const data = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+    let offset = 0
+    while (offset < data.length) {
+      const count = data.copy(target, filled, offset, offset + target.length - filled)
+      filled += count
+      offset += count
+      if (filled !== target.length) continue
+      filled = 0
+      if (target === header) {
+        const size = header.readUInt32BE(0)
+        if (!size || size > 8 * 1024 * 1024) throw Error('Invalid station frame length')
+        target = Buffer.allocUnsafe(size)
+      } else {
+        events.push(decodeFrame(target))
+        target = header
+      }
     }
+    return events
   }
 }

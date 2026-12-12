@@ -12,11 +12,22 @@ test('binary frame parser tolerates arbitrary splits and combined messages', () 
   const wire = Buffer.concat(inputs.map(pack))
   for (const step of [1, 2, 9, 312, 4096]) {
     const results: unknown[] = []
-    const push = unpack((e) => results.push(e))
-    for (let i = 0; i < wire.length; i += step) push(wire.subarray(i, i + step))
+    const push = unpack()
+    for (let i = 0; i < wire.length; i += step) results.push(...push(wire.subarray(i, i + step)))
     assert.deepEqual(results, inputs)
   }
-  assert.throws(() => unpack(() => {})(Buffer.from('ffffffff', 'hex')))
+})
+test('binary frames reject oversized, malformed and mislabeled payloads', () => {
+  assert.throws(() => unpack()(Buffer.from('ffffffff', 'hex')), /length/)
+  assert.throws(() => unpack()(Buffer.from('00000000', 'hex')), /length/)
+  assert.throws(() => unpack()(Buffer.from('0000000103', 'hex')), /Unknown/)
+  assert.throws(() => unpack()(Buffer.from('000000020100', 'hex')), /PCM/)
+  assert.throws(() => unpack()(Buffer.from('0000000102', 'hex')), /spectrum/)
+  assert.throws(() => unpack()(pack({ type: 'spectrum', bins: Buffer.alloc(2048), peak: NaN })))
+  const invalid = Buffer.from('\0{"type":"status","state":{}}')
+  const length = Buffer.alloc(4)
+  length.writeUInt32BE(invalid.length)
+  assert.throws(() => unpack()(Buffer.concat([length, invalid])))
 })
 test('paths do not accept profile traversal and rtl_tcp settings use network byte order', () => {
   assert.throws(() => profileName('../abc'))
