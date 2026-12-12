@@ -1,3 +1,6 @@
+import { Context, Effect, Layer, Schema } from 'effect'
+import { attempt } from './fault.ts'
+import { EventsPage } from './contract.ts'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -15,67 +18,102 @@ import {
   defaults,
   evolve,
   rate,
-  type Change,
+  Change,
+  Persistent,
   type Config,
   type Entry,
   type Recording
 } from './domain.ts'
-export function openStore(dir: string) {
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const db = new DatabaseSync(join(dir, 'session.sqlite'))
-  db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;
- CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, at TEXT DEFAULT CURRENT_TIMESTAMP, kind TEXT, patch TEXT);
- CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id=1), data TEXT);
- CREATE TABLE IF NOT EXISTS receipts (key TEXT PRIMARY KEY, body TEXT, revision INTEGER);`)
-  const current = db.prepare('SELECT data FROM snapshot WHERE id=1').get()
-  let stored = current ? evolve(defaults, JSON.parse(String(current.data))) : defaults
-  let cursor = Number(db.prepare('SELECT MAX(seq) AS cursor FROM events').get()?.cursor ?? 0)
-  const commit = (kind: string, patch: Change, key?: string, body?: string) => {
-    const after = evolve(stored, patch)
-    db.exec('BEGIN IMMEDIATE')
-    try {
-      const record = db
-        .prepare('INSERT INTO events(kind,patch) VALUES(?,?)')
-        .run(kind, JSON.stringify(patch))
-      const id = Number(record.lastInsertRowid)
-      db.prepare('INSERT OR REPLACE INTO snapshot(id,data) VALUES(1,?)').run(JSON.stringify(after))
-      if (key)
-        db.prepare('INSERT INTO receipts(key,body,revision) VALUES(?,?,?)').run(key, body ?? '', id)
-      if (id % 100 === 0) {
-        db.prepare('DELETE FROM events WHERE seq<=?').run(id - 2000)
-        db.prepare('DELETE FROM receipts WHERE revision<=?').run(id - 2000)
-      }
-      db.exec('COMMIT')
-      cursor = id
-      stored = after
-    } catch (e) {
-      db.exec('ROLLBACK')
-      throw e
+
+const decodeStored = Schema.decodeUnknownSync(Persistent)
+const decodePage = Schema.decodeUnknownSync(EventsPage)
+const decodeChange = Schema.decodeUnknownSync(Change)
+
+const storage = <A>(run: () => A) => attempt('storage', run)
+
+// Each transaction and its projection update are synchronous and indivisible.
+// The handle is already registered for cleanup when recovery or migrations run.
+export const openStore = Effect.fn('Store.open')(function* (dir: string) {
+  const db = yield* Effect.acquireRelease(
+    storage(() => {
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      return new DatabaseSync(join(dir, 'session.sqlite'))
+    }),
+    (db) => storage(() => db.close()).pipe(Effect.orDie)
+  )
+  let { stored, cursor } = yield* storage(() => {
+    db.exec(
+      'PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;' +
+        'CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, at TEXT DEFAULT CURRENT_TIMESTAMP, kind TEXT, patch TEXT);' +
+        'CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id=1), data TEXT);' +
+        'CREATE TABLE IF NOT EXISTS receipts (key TEXT PRIMARY KEY, body TEXT, revision INTEGER);'
+    )
+    const row = db.prepare('SELECT data FROM snapshot WHERE id=1').get()
+    const data = row ? JSON.parse(String(row.data)) : {}
+    return {
+      stored: decodeStored({ ...defaults, ...data, inputs: { ...defaults.inputs, ...data.inputs } }),
+      cursor: Number(db.prepare('SELECT MAX(seq) AS cursor FROM events').get()?.cursor ?? 0)
     }
-  }
+  })
+  const commit = (kind: string, patch: Change, key?: string, body?: string) =>
+    storage(() => {
+      const checked = decodeChange(patch)
+      const after = evolve(stored, checked)
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        const record = db
+          .prepare('INSERT INTO events(kind,patch) VALUES(?,?)')
+          .run(kind, JSON.stringify(checked))
+        const id = Number(record.lastInsertRowid)
+        db.prepare('INSERT OR REPLACE INTO snapshot(id,data) VALUES(1,?)').run(JSON.stringify(after))
+        if (key)
+          db.prepare('INSERT INTO receipts(key,body,revision) VALUES(?,?,?)').run(key, body ?? '', id)
+        if (id % 100 === 0) {
+          db.prepare('DELETE FROM events WHERE seq<=?').run(id - 2000)
+          db.prepare('DELETE FROM receipts WHERE revision<=?').run(id - 2000)
+        }
+        db.exec('COMMIT')
+        cursor = id
+        stored = after
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+    })
+  const receipt = (key: string) =>
+    storage(() => {
+      const row = db.prepare('SELECT body,revision FROM receipts WHERE key=?').get(key)
+      return row && { body: String(row.body), revision: Number(row.revision) }
+    })
+  const events = (after: number) =>
+    storage(() => {
+      const rows = db.prepare('SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT 20').all(after)
+      const next = Number(rows.at(-1)?.seq ?? cursor)
+      return decodePage({
+        revision: cursor,
+        next,
+        hasMore: next < cursor,
+        gap: after > cursor || (rows.length > 0 && Number(rows[0]!.seq) !== after + 1),
+        events: rows.map((row) => ({ ...row, patch: JSON.parse(String(row.patch)) }))
+      })
+    })
   return {
     commit,
+    receipt,
+    events,
     get value() {
       return stored
     },
     get revision() {
       return cursor
-    },
-    receipt: (key: string) => db.prepare('SELECT body,revision FROM receipts WHERE key=?').get(key),
-    events: (after: number) => {
-      const rows = db.prepare('SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT 20').all(after)
-      return {
-        revision: cursor,
-        next: Number(rows.at(-1)?.seq ?? cursor),
-        hasMore: Number(rows.at(-1)?.seq ?? cursor) < cursor,
-        gap: after > cursor || (rows.length > 0 && Number(rows[0]!.seq) !== after + 1),
-        events: rows.map((x) => ({ ...x, patch: JSON.parse(String(x.patch)) }))
-      }
-    },
-    close: () => db.close()
+    }
   }
-}
-export type Store = ReturnType<typeof openStore>
+})
+export class Store extends Context.Service<Store, Effect.Success<ReturnType<typeof openStore>>>()(
+  'bandshift/Store'
+) {}
+export const storeLayer = (dir: string) => Layer.effect(Store, openStore(dir))
+
 export function wavHeader(length: number) {
   const b = Buffer.alloc(44)
   b.write('RIFF')
@@ -94,13 +132,7 @@ export function wavHeader(length: number) {
 }
 export const captureFolder = (dir: string) => join(dir, 'captures')
 export const utc = (t: number) => new Date(t).toISOString().slice(11, 19)
-export function openCapture(
-  dir: string,
-  c: Config,
-  kind: Recording['kind'],
-  started: number,
-  center = c.hz
-) {
+function createWriter(dir: string, c: Config, kind: Recording['kind'], started: number, center = c.hz) {
   const iq = kind === 'iq',
     id = randomUUID(),
     folder = captureFolder(dir)
@@ -179,18 +211,46 @@ export function openCapture(
       file
     }
   }
-  return { info: { kind, started }, write, finish }
+  return {
+    info: { kind, started },
+    write,
+    finish,
+    close: () => {
+      if (!closed) finish()
+    }
+  }
 }
-export function sigmfCenter(file: string) {
-  if (!file.toLowerCase().endsWith('.sigmf-data')) return undefined
-  const data = JSON.parse(readFileSync(file.slice(0, -4) + 'meta', 'utf8'))
-  if (data.global?.['core:sample_rate'] !== rate || data.global?.['core:datatype'] !== 'cu8')
-    throw Error('Expected SigMF cu8 at 2.4 MS/s')
-  const center = data.captures?.[0]?.['core:frequency']
-  if (!Number.isSafeInteger(center) || center <= 0)
-    throw Error('Missing SigMF center for ' + basename(file))
-  return center as number
-}
+
+export const openCapture = Effect.fn('Capture.open')(function* (
+  dir: string,
+  c: Config,
+  kind: Recording['kind'],
+  started: number,
+  center = c.hz
+) {
+  const writer = yield* Effect.acquireRelease(
+    attempt('capture', () => createWriter(dir, c, kind, started, center)),
+    (w) => attempt('capture', w.close).pipe(Effect.catch((error) => Effect.logError(error)))
+  )
+  return {
+    info: writer.info,
+    write: (data: Buffer) => attempt('capture', () => writer.write(data)),
+    finish: attempt('capture', writer.finish)
+  }
+})
+export type Capture = Effect.Success<ReturnType<typeof openCapture>>
+
+export const sigmfCenter = (file: string) =>
+  attempt('storage', () => {
+    if (!file.toLowerCase().endsWith('.sigmf-data')) return undefined
+    const data = JSON.parse(readFileSync(file.slice(0, -4) + 'meta', 'utf8'))
+    if (data.global?.['core:sample_rate'] !== rate || data.global?.['core:datatype'] !== 'cu8')
+      throw Error('Expected SigMF cu8 at 2.4 MS/s')
+    const center = data.captures?.[0]?.['core:frequency']
+    if (!Number.isSafeInteger(center) || center <= 0)
+      throw Error('Missing SigMF center for ' + basename(file))
+    return center as number
+  })
 export function history(capacity = audioRate * 60) {
   const ring = Buffer.alloc(capacity)
   let head = 0,
