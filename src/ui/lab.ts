@@ -1,15 +1,17 @@
-import { activeEntry, mhz, pad, modes, display } from './model.ts'
-import { btn, meta, esc } from './receiver.mjs'
+import type { Snapshot } from '../contract.ts'
+import type { Config } from '../domain.ts'
+import type { View } from './model.ts'
+import type { fieldDesk } from './field.ts'
+import { activeEntry, mhz, pad, display } from './model.ts'
+import { btn, meta, esc } from './receiver.ts'
 import { projects } from './projects.ts'
 
-const ais = (r) => r.mode === 'NFM' && [161975000, 162000000, 162025000].includes(r.hz)
-function vesselList(vessels, now) {
+const ais = (r: Config) => r.mode === 'NFM' && [161975000, 162000000, 162025000].includes(r.hz)
+function vesselList(vessels: Snapshot['vessels'], now: number) {
   const items = vessels
     .map((v) => {
       const location =
-        Number.isFinite(v.lat) && Number.isFinite(v.lon)
-          ? v.lat.toFixed(4) + ', ' + v.lon.toFixed(4)
-          : 'No position'
+        v.lat != null && v.lon != null ? v.lat.toFixed(4) + ', ' + v.lon.toFixed(4) : 'No position'
       return `<li><strong>${esc(v.name || v.mmsi)}</strong><small>${esc(v.mmsi)} · ${Math.max(0, Math.round((now - v.seen) / 1000))}s</small>
       <div>${location}</div><div>${display(v.speed)} kt · COG ${display(v.track)}° · HDG ${display(v.heading)}°</div></li>`
     })
@@ -17,7 +19,7 @@ function vesselList(vessels, now) {
   return `<h2>${icon('radio')} Vessels <em>${pad(vessels.length)}</em></h2>
     ${items ? '<ul class="vessels">' + items + '</ul>' : '<p class="fine">Waiting for valid AIS reports on both marine channels.</p>'}`
 }
-function sensorList(sensors, now) {
+function sensorList(sensors: Snapshot['sensors'], now: number) {
   const items = sensors
     .map(
       (v) => `<li><strong>${esc(v.id)} · ${display(v.celsius)} °C</strong>
@@ -36,8 +38,8 @@ const notes = [
   'Collect an off-source average and set it as the reference. Point at the target without changing the gain. The plot shows the power ratio in dB. A spectral peak alone cannot confirm hydrogen.',
   ''
 ]
-export function laboratory(s, v, now, desk) {
-  const p = projects[v.experiment]
+export function laboratory(s: Snapshot, v: View, now: number, desk: ReturnType<typeof fieldDesk>) {
+  const p = projects[v.experiment] ?? projects[0]!
   const matched =
     s.running && (p.id === 0 ? ais(s.config) : s.config.hz === p.hz && s.config.mode === p.mode)
   const instrument = matched && desk.active && v.instrument
@@ -75,7 +77,7 @@ export function laboratory(s, v, now, desk) {
     ${action}
   </section></aside></main>`
 }
-export function logbook(s, v) {
+export function logbook(s: Snapshot, v: View) {
   const e = activeEntry(s, v)
   const rows = s.journal
     .map((a) =>
@@ -89,8 +91,7 @@ export function logbook(s, v) {
     )
     .join('')
   const action =
-    e &&
-    (e.mode === 'ADSB' ? 'View on map' : modes.includes(e.mode) ? 'Tune receiver' : 'View signal hunt')
+    e && (e.mode === 'ADSB' ? 'View on map' : e.mode !== 'IQ' ? 'Tune receiver' : 'View signal hunt')
   const details = e
     ? `<div class="paper ident"><small>${esc(e.kind)} &nbsp;/&nbsp; ${esc(e.time)} UTC</small><h1>${mhz(e.hz)} <em>MHz</em></h1><span>${esc(e.name)}</span></div>
     <section>${meta('Mode', esc(e.mode))}${meta('Details', esc(e.detail))}
@@ -104,7 +105,7 @@ export function logbook(s, v) {
     <aside class="info">${details}</aside></main>`
 }
 
-export function refreshReports(s, v, now) {
+export function refreshReports(s: Snapshot, v: View, now: number) {
   const list = document.querySelector('#reports')
   if (!list) return
   const scroll = list.querySelector('.vessels')?.scrollTop

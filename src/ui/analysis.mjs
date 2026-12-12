@@ -1,5 +1,5 @@
 import { activeFlight, detections, jobs, mhz, fmt, clamp, comma, display, pad } from './model.ts'
-import { btn, dot, esc, meta, range, unit } from './receiver.mjs'
+import { btn, dot, esc, meta, range, unit } from './receiver.ts'
 import { frameCanvas, line, orange, ivory, steel } from './spectrum.ts'
 
 const jet =

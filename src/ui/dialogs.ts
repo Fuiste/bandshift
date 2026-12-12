@@ -1,20 +1,24 @@
+import type { Snapshot } from '../contract.ts'
+import type { Dialog } from './messages.ts'
+import type { Preview } from './memories.ts'
 import { pages, modes, jobs, source, modelName, mhz, selected } from './model.ts'
-import { btn, esc } from './receiver.mjs'
+import { btn, esc } from './receiver.ts'
 
-const actions = (body) =>
+const actions = (body: string) =>
   '<div class="actions">' + btn('close', '', 'Cancel', '', 'subtle') + body + '</div>'
-const submit = (label) => actions('<button class="primary" type="submit">' + label + '</button>')
-const modal = (title, body) =>
+const submit = (label: string) =>
+  actions('<button class="primary" type="submit">' + label + '</button>')
+const modal = (title: string, body: string) =>
   `<div class="section"><h2>${title}</h2>${btn('close', '', icon('close', 18), 'Close')}</div>${body}`
-const form = (id, body, label) =>
+const form = (id: string, body: string, label: string) =>
   '<main><form id="' + id + '">' + body + submit(label) + '</form></main>'
-const frequency = (hz, name = 'freq') =>
+const frequency = (hz: number, name = 'freq') =>
   `<label><small>Frequency / MHz</small><input name="${name}" type="number" min=".000001" max="4200" required step=".000001" value="${mhz(hz)}" autofocus></label>`
-const text = (label, name, value, max, placeholder = '') =>
+const text = (label: string, name: string, value: string, max: number, placeholder = '') =>
   `<label><small>${label}</small><input name="${name}" maxlength="${max}" value="${esc(value)}" placeholder="${esc(placeholder)}"></label>`
 
-function importDialog(preview) {
-  const reasons = new Map()
+function importDialog(preview: Preview) {
+  const reasons = new Map<string, number>()
   for (const entry of preview.skipped) reasons.set(entry.reason, (reasons.get(entry.reason) ?? 0) + 1)
   const skipped = Array.from(reasons, ([reason, count]) => count + ' ' + esc(reason)).join(' · ')
   const labels = { add: 'Add', replace: 'Rename', same: 'Saved' }
@@ -24,7 +28,7 @@ function importDialog(preview) {
     <label>
       <input name="merge" type="checkbox" value="${i}" ${kind === 'same' ? 'disabled' : kind === 'add' ? 'checked' : ''}>
       <span><strong>${esc(item.name)}</strong><small>${mhz(item.hz)} MHz · ${esc(item.mode)}</small>
-        ${kind === 'replace' ? '<small class="prior">From ' + esc(existing.name) + '</small>' : ''}
+        ${kind === 'replace' ? '<small class="prior">From ' + esc(existing?.name) + '</small>' : ''}
       </span>
       <small>${labels[kind]}</small>
     </label>`
@@ -43,7 +47,7 @@ function importDialog(preview) {
     )
   )
 }
-export function popup(s, dialog) {
+export function popup(s: Snapshot, dialog: Dialog): string {
   const r = s.config,
     d = source(s)
   const rawSource = r.source !== 'demo' && r.source !== 'file'

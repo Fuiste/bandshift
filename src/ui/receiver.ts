@@ -1,3 +1,9 @@
+import type { View } from './model.ts'
+import type { State } from '../domain.ts'
+import type { Intent } from './messages.ts'
+import type { monitor } from './audio.ts'
+import type { Levels } from './spectrum.ts'
+type Audio = ReturnType<typeof monitor>
 import {
   pages,
   modes,
@@ -15,36 +21,54 @@ import {
   clamp
 } from './model.ts'
 
-export const esc = (value) =>
+export const esc = (value: unknown) =>
   String(value)
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
-export const btn = (a, v, body, title = '', css = '', disabled = false) =>
+export const btn = (
+  a: Intent['type'],
+  v: number | string,
+  body: string,
+  title = '',
+  css = '',
+  disabled = false
+) =>
   `<button type="button" class="${css}" data-a="${a}" data-v="${esc(v)}" ${title ? `aria-label="${esc(title)}" title="${esc(title)}"` : ''} ${disabled ? 'disabled' : ''}>${body}</button>`
 export const dot = '<i class="dot"></i>'
-export const unit = (n, u) => `<strong>${n}</strong> <span class="unit">${u}</span>`
-export const meta = (label, value) => `<div class="meta"><small>${label}</small><b>${value}</b></div>`
-export function range(field, label, value, min, max, suffix, step = 1, disabled = false) {
+export const unit = (n: string | number, u: string) =>
+  `<strong>${n}</strong> <span class="unit">${u}</span>`
+export const meta = (label: string, value: string | number) =>
+  `<div class="meta"><small>${label}</small><b>${value}</b></div>`
+export function range(
+  field: 'phase' | 'slant' | 'gain' | 'threshold' | 'squelch',
+  label: string,
+  value: number,
+  min: number,
+  max: number,
+  suffix: string,
+  step = 1,
+  disabled = false
+) {
   return `<label class="range"><small>${label}</small><input data-field="${field}" type="range" min="${min}" max="${max}" step="${step}" value="${value}" aria-label="${label}"
     style="--level:${(100 * (value - min)) / (max - min)}%" ${disabled ? 'disabled' : ''}><output>${disabled ? '—' : value + ' ' + suffix}</output></label>`
 }
-function selectBox(field, label, values, current) {
+function selectBox(field: 'step' | 'bw', label: string, values: number[], current: number) {
   const choices = [...new Set([...values, current])].sort((a, b) => a - b)
   return `<label class="option"><small>${label}</small><div><select aria-label="${label}" data-field="${field}">
     ${choices.map((hz) => `<option value="${hz}" ${hz === current ? 'selected' : ''}>${hzUnit(hz)}</option>`).join('')}
     </select>${icon('down', 15)}</div></label>`
 }
-export function header(view) {
+export function header(view: View) {
   return `<header><div class="brand">${mark}Bandshift</div>
-    <nav>${pages.map((page, i) => btn('page', i, icon(['scope', 'plane', 'hunt', 'lab', 'log'][i], 20) + page, page, i === view.page ? 'current' : '')).join('')}</nav>
+    <nav>${pages.map((page, i) => btn('page', i, icon(['scope', 'plane', 'hunt', 'lab', 'log'][i]!, 20) + page, page, i === view.page ? 'current' : '')).join('')}</nav>
     <div class="tools">${btn('dialog', 'command', icon('keys', 17) + '<span>Commands</span> <kbd>Ctrl K</kbd>', 'Command menu', 'cmd')}
     <div class="utc"><time></time> UTC</div>
     ${btn('dialog', 'sources', icon('config', 21), 'Station & sources', 'settings')}</div>
   </header>`
 }
-export function footer(s) {
+export function footer(s: State) {
   const d = source(s),
     r = s.config
   const status = s.running ? 'Stop' : 'Start'
@@ -64,7 +88,7 @@ const bandwidths = {
   LSB: [500, 1200, 2400, 2700, 3000, 6000, 12000],
   CW: [100, 250, 500, 1000, 2000, 4000]
 }
-function side(s) {
+function side(s: State) {
   const d = source(s),
     r = s.config
   const gainSupported = d && d.id !== 'demo' && d.id !== 'file' && !r.direct
@@ -78,14 +102,14 @@ function side(s) {
     'gain-mode',
     !gainSupported
   )
-  const device = `${mast()}<small>${dot} Source ${pad(s.sources.indexOf(d) + 1)} &nbsp; / &nbsp; ${esc(d?.type ?? 'Missing')}</small>
+  const device = `${mast()}<small>${dot} Source ${pad(d ? s.sources.indexOf(d) + 1 : 0)} &nbsp; / &nbsp; ${esc(d?.type ?? 'Missing')}</small>
     <strong><b>${esc(d?.name ?? 'Unavailable')}</b> ${icon('down', 18)}</strong><span>${esc(modelName(d))}</span>`
   return `<aside class="setup">
     ${btn('dialog', 'sources', device, 'Change input source', 'device')}
     <section class="front">
       <div class="section"><h2>${icon('config', 17)}Receiver</h2><small>${path} · ${(d?.rate ?? 0) / 1e6} MS/s</small></div>
       <div class="modes">${modes.map((m) => btn('mode', m, m, m, r.mode === m ? 'active' : '')).join('')}</div>
-      <div class="options">${selectBox('bw', 'Bandwidth', bandwidths[r.mode], r.bw)}${selectBox('step', 'Step', [10, 100, 1000, 5000, 10000, 12500, 25000, 50000, 100000, 200000], r.step)}</div>
+      <div class="options">${selectBox('bw', 'Bandwidth', r.mode === 'ADSB' || r.mode === 'IQ' ? [r.bw] : bandwidths[r.mode], r.bw)}${selectBox('step', 'Step', [10, 100, 1000, 5000, 10000, 12500, 25000, 50000, 100000, 200000], r.step)}</div>
       <div class="gain">${range('gain', 'RF gain', r.gain ?? 0, 0, 49.6, 'dB', 0.1, gainOff)}${auto}</div>
       ${range('squelch', 'Squelch', r.squelch, -128, 0, 'dB')}
     </section>
@@ -94,7 +118,7 @@ function side(s) {
     <div class="bank">${s.bank.map((p, i) => btn('bookmark', i, `<span>${esc(p.name)}</span><b>${fmt(p.hz, p.hz % 1000 ? 6 : 3)}</b><small>${p.mode}</small>`, p.name + ' · ' + hzUnit(p.hz), selected(s) === p ? 'tuned' : '')).join('')}</div></section>
   </aside>`
 }
-function panel(s) {
+function panel(s: State) {
   const { hz, step } = s.config,
     v = fmt(hz, 6),
     device = source(s)
@@ -105,24 +129,24 @@ function panel(s) {
       <div class="nudge">${btn('stepBy', 1, icon('up', 19), 'Tune up')}${btn('stepBy', -1, icon('down', 19), 'Tune down')}</div></div>
     </section>
     <div class="dial" role="slider" tabindex="0" aria-label="Tuning dial" title="Drag, scroll or use arrow keys to tune" aria-valuenow="${hz}" aria-valuemin="${device?.min ?? 0}" aria-valuemax="${device?.max ?? hz}">${knob(hz, step)}</div>
-    <section class="level" title="Peak FFT bin in the passband, or the nearest bin for narrow filters. Bin spacing ${Math.round(device?.rate / 2048)} Hz."><div class="read"><small>${icon('bars', 16, true)} Signal</small> <span>${unit('—', 'dBFS')}</span></div>
+    <section class="level" title="Peak FFT bin in the passband, or the nearest bin for narrow filters. Bin spacing ${Math.round((device?.rate ?? 0) / 2048)} Hz."><div class="read"><small>${icon('bars', 16, true)} Signal</small> <span>${unit('—', 'dBFS')}</span></div>
       <div class="led" style="--strength:0%"></div>
       <div class="scale">${['−100', '−80', '−60', '−40', '−20', '0'].map((n) => '<span>' + n + '</span>').join('')}</div>
       <div class="snr" title="Estimated from the median FFT bin">SNR <b id="snr">—</b> <span>Floor <b id="floor">—</b></span></div>
     </section>
   </div>`
 }
-export function meter(root, levels) {
+export function meter(root: HTMLElement, levels: Levels | undefined) {
   const signal = root.querySelector('.read strong')
   if (!signal) return
-  signal.textContent = display(levels?.peak)
+  signal.textContent = String(display(levels?.peak))
   root
-    .querySelector('.led')
+    .querySelector<HTMLElement>('.led')!
     .style.setProperty('--strength', clamp(100 + (levels?.peak ?? -100), 0, 100) + '%')
-  root.querySelector('#snr').textContent = display(levels?.snr) + ' dB'
-  root.querySelector('#floor').textContent = display(levels?.floor) + ' dBFS'
+  root.querySelector('#snr')!.textContent = display(levels?.snr) + ' dB'
+  root.querySelector('#floor')!.textContent = display(levels?.floor) + ' dBFS'
 }
-function scopeBar(s, v) {
+function scopeBar(s: State, v: View) {
   return `<div class="bar"><h2>${icon('scope', 21)} Spectrum</h2><small class="optional">FFT 2,048</small>
     <div class="spacer"></div>
     ${btn('toggle', 'peak', icon('peak', 16) + ' Peak hold', 'Toggle peak hold', v.peak ? 'on' : '')}
@@ -131,7 +155,7 @@ function scopeBar(s, v) {
     ${btn('toggle', 'full', icon(v.full ? 'collapse' : 'expand', 17), v.full ? 'Restore layout' : 'Expand spectrum')}
   </div>`
 }
-function transport(s, audio) {
+function transport(s: State, audio: Audio) {
   const playing = s.running && audio.playing && !audio.blocked
   const title = !s.running
     ? 'Start listening'
@@ -148,7 +172,7 @@ function transport(s, audio) {
     ${btn('record', '', s.recording ? icon('stop', 17, true) + '<span id="elapsed">00:00</span>' : icon('record', 18) + ' Rec', 'Start or stop an audio recording', 'outlined rec ' + (s.recording ? 'rolling' : ''), !s.running)}
   </div>`
 }
-export function receiver(s, v, audio) {
+export function receiver(s: State, v: View, audio: Audio) {
   const r = s.config
   if (r.job !== 'listen') {
     const target = s.previous?.hz

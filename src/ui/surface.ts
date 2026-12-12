@@ -5,12 +5,12 @@ import { controls } from './controls.ts'
 import { flightMap } from './airspace.mjs'
 import { monitor } from './audio.ts'
 import { frameCanvas, spectrum } from './spectrum.ts'
-import { header, footer, receiver, meter, btn, esc } from './receiver.mjs'
+import { header, footer, receiver, meter, btn, esc } from './receiver.ts'
 import { airspace, flightHistory, hunter, burstChart, refreshAnalysis } from './analysis.mjs'
-import { laboratory, logbook, refreshReports } from './lab.mjs'
-import { fieldDesk } from './field.mjs'
+import { laboratory, logbook, refreshReports } from './lab.ts'
+import { fieldDesk } from './field.ts'
 import { mergeMemories } from './memories.ts'
-import { popup } from './dialogs.mjs'
+import { popup } from './dialogs.ts'
 
 const find = <T extends HTMLElement = HTMLElement>(q: string) => document.querySelector<T>(q)
 export const mount: Mount = (read, dispatch, timers) => {
@@ -19,7 +19,7 @@ export const mount: Mount = (read, dispatch, timers) => {
     notice = find('#notice')!
   const controller = new AbortController(),
     { signal } = controller
-  const desk = fieldDesk(),
+  const desk = fieldDesk(timers.afterDownload),
     scope = spectrum(),
     mapChart = flightMap(),
     tracks = flightHistory(),
@@ -60,7 +60,7 @@ export const mount: Mount = (read, dispatch, timers) => {
       return
     }
     if (!dialog.open) prevFocus = document.activeElement
-    dialog.innerHTML = popup(state, modal) ?? ''
+    dialog.innerHTML = popup(state, modal)
     if (!dialog.open) dialog.showModal()
     if (modal.kind === 'import') selection()
     const first = dialog.querySelector<HTMLInputElement>('[autofocus]')

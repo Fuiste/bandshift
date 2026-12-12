@@ -1,4 +1,4 @@
-import { Clock, Effect, FiberHandle, Queue } from 'effect'
+import { Clock, Effect, FiberHandle, FiberSet, Queue } from 'effect'
 import type { Bridge, DesktopEvent } from '../bridge.ts'
 import type { Message } from './messages.ts'
 import { initial, reduce, type Local, type Model } from './program.ts'
@@ -6,7 +6,11 @@ import { request } from './requests.ts'
 
 export type Sample = Extract<DesktopEvent, { type: 'audio' | 'spectrum' }>
 export type Dispatch = (msg: Message) => void
-export type Timers = { notice: (f: () => void) => void; resize: (f: () => void) => void }
+export type Timers = {
+  afterDownload: (release: () => void) => void
+  notice: (f: () => void) => void
+  resize: (f: () => void) => void
+}
 type Surface = {
   update: (previous: Model, next: Model, telemetry: boolean) => void
   execute: (cmd: Local) => void
@@ -32,7 +36,14 @@ export const runConsole = (bridge: Bridge, mount: Mount) =>
         Queue.offerUnsafe(inbox, msg)
       }
       let model = initial
-      const timers = { notice: yield* timer(2300), resize: yield* timer(80) }
+      const downloads = yield* FiberSet.makeRuntime()
+      const timers: Timers = {
+        afterDownload(release) {
+          downloads(Effect.sleep(30000).pipe(Effect.ensuring(Effect.sync(release))))
+        },
+        notice: yield* timer(2300),
+        resize: yield* timer(80)
+      }
       const surface = yield* Effect.acquireRelease(
         Effect.sync(() => mount(() => model, dispatch, timers)),
         (ui) => Effect.sync(ui.close)

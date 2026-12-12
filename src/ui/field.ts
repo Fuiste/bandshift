@@ -1,9 +1,12 @@
+import type { Config, State } from '../domain.ts'
+import type { Sample } from './runtime.ts'
+type Point = { at: number; offset: number | null; snr: number | null }
 import { faxReceiver, faxWidth, integrator, lineOffset, nearPeak } from './instruments.ts'
-import { btn, range } from './receiver.mjs'
+import { btn, range } from './receiver.ts'
 import { frameCanvas, line, orange, steel, ivory } from './spectrum.ts'
 import { clamp, fmt, mhz } from './model.ts'
 
-const experiment = (c) => {
+const experiment = (c: Config) => {
   if (c.mode === 'USB' && c.hz === 8680100) return 'fax'
   if (c.mode === 'NFM' && c.hz === 145800000) return 'orbit'
   if (c.mode === 'USB' && c.hz === 1420405752) return 'line'
@@ -13,15 +16,23 @@ const operations = {
   fax: ['Weather fax', '120 LPM', 'Export PNG'],
   orbit: ['Carrier drift', '±15 kHz', 'Export CSV'],
   line: ['Hydrogen line', 'Linear average', 'Export CSV']
-}
+} as const
 
-function axes(c, w, h, lo, hi, xLabel, yUnit) {
+function axes(
+  c: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  lo: number,
+  hi: number,
+  xLabel: (x: number) => string,
+  yUnit: string
+) {
   const left = 72,
     right = w - 45,
     top = 45,
     bottom = h - 58
-  const px = (x) => left + (right - left) * x
-  const py = (y) => bottom - ((bottom - top) * (y - lo)) / (hi - lo)
+  const px = (x: number) => left + (right - left) * x
+  const py = (y: number) => bottom - ((bottom - top) * (y - lo)) / (hi - lo)
   c.fillStyle = '#10171e'
   c.fillRect(0, 0, w, h)
   c.fillStyle = steel
@@ -43,7 +54,7 @@ function axes(c, w, h, lo, hi, xLabel, yUnit) {
   }
   return { px, py }
 }
-function drift(canvas, points, now) {
+function drift(canvas: HTMLCanvasElement, points: Point[], now: number) {
   const [c, w, h] = frameCanvas(canvas)
   const { px, py } = axes(
     c,
@@ -69,7 +80,13 @@ function drift(canvas, points, now) {
     previous = { x, y, at: p.at }
   }
 }
-function spectrumChart(canvas, values, center, rate, comparison) {
+function spectrumChart(
+  canvas: HTMLCanvasElement,
+  values: Float64Array | null,
+  center: number,
+  rate: number,
+  comparison: boolean
+) {
   const [c, w, h] = frameCanvas(canvas)
   const lo = values ? Math.floor(Math.min(...values)) - 1 : -120
   const hi = values ? Math.ceil(Math.max(...values)) + 1 : 0
@@ -87,7 +104,7 @@ function spectrumChart(canvas, values, center, rate, comparison) {
   c.fillText('H I  /  ' + mhz(center) + ' MHz', px(0.5), 20)
   if (!values) return
   c.beginPath()
-  for (let i = 0; i < values.length; i++) c.lineTo(px(i / values.length), py(values[i]))
+  for (let i = 0; i < values.length; i++) c.lineTo(px(i / values.length), py(values[i]!))
   c.strokeStyle = ivory
   c.lineWidth = 1.1
   c.stroke()
@@ -96,45 +113,51 @@ function spectrumChart(canvas, values, center, rate, comparison) {
   c.fillStyle = '#61809c42'
   c.fill()
 }
-function paintFax(canvas, fax, phase, slant, from = 0) {
-  const c = canvas.getContext('2d')
+function paintFax(
+  canvas: HTMLCanvasElement,
+  fax: ReturnType<typeof faxReceiver>,
+  phase: number,
+  slant: number,
+  from = 0
+) {
+  const c = canvas.getContext('2d')!
   const height = fax.rows.length - from
   if (height < 1) return
   const img = c.createImageData(faxWidth, height)
   for (let i = 0; i < height; i++) {
     const y = i + from,
-      src = fax.rows[y]
+      src = fax.rows[y]!
     const offset = lineOffset(phase, slant, fax.total - fax.rows.length + y)
     for (let x = 0; x < faxWidth; x++) {
       const p = (i * faxWidth + x) * 4
-      img.data[p] = img.data[p + 1] = img.data[p + 2] = src[(x + offset) % faxWidth]
+      img.data[p] = img.data[p + 1] = img.data[p + 2] = src[(x + offset) % faxWidth]!
       img.data[p + 3] = 255
     }
   }
   c.putImageData(img, 0, from)
 }
-function save(blob, extension) {
-  if (!blob) return
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.download =
-    'bandshift-' + new Date().toISOString().slice(0, 19).replaceAll(':', '-') + '.' + extension
-  a.href = url
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 30000)
-}
+export function fieldDesk(afterDownload: (release: () => void) => void) {
+  function save(blob: Blob | null, extension: 'csv' | 'png') {
+    if (!blob) return
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.download =
+      'bandshift-' + new Date().toISOString().slice(0, 19).replaceAll(':', '-') + '.' + extension
+    a.href = url
+    a.click()
+    afterDownload(() => URL.revokeObjectURL(url))
+  }
 
-export function fieldDesk() {
   const average = integrator(2048)
   let fax = faxReceiver(),
     phase = 0,
     slant = 0,
-    reference,
-    points = [],
-    active,
-    rate,
-    center,
-    key
+    reference: Float64Array | null = null,
+    points: Point[] = [],
+    active: ReturnType<typeof experiment> = null,
+    rate = 2400000,
+    center = 0,
+    key: string | undefined
   function reset() {
     average.clear()
     reference = null
@@ -146,7 +169,7 @@ export function fieldDesk() {
     get active() {
       return active
     },
-    configure(s) {
+    configure(s: State) {
       const next = s.running ? experiment(s.config) : null
       const signature = JSON.stringify(s.config)
       if (next !== active || key !== signature) reset()
@@ -155,18 +178,19 @@ export function fieldDesk() {
       center = s.config.hz
       rate = s.sources.find((src) => src.id === s.config.source)?.rate ?? 2400000
     },
-    accept(message, now) {
+    accept(message: Sample, now: number) {
       if (!active) return
       if (active === 'fax' && message.type === 'audio') fax.push(message.pcm)
       if (message.type !== 'spectrum') return
       if (active === 'line') average.add(message.bins)
-      if (active === 'orbit' && (!points.length || now - points.at(-1).at >= 500)) {
+      if (active === 'orbit' && (!points.length || now - points.at(-1)!.at >= 500)) {
         const peak = nearPeak(message.bins, rate)
         points.push({ at: now, offset: peak?.offset ?? null, snr: peak?.snr ?? null })
-        while (points[0].at < now - 600000) points.shift()
+        while (points[0] && points[0].at < now - 600000) points.shift()
       }
     },
     panel() {
+      if (!active) return ''
       const [name, units, label] = operations[active]
       const plotting =
         active === 'fax'
@@ -189,7 +213,7 @@ export function fieldDesk() {
         <div class="spacer"></div>${btn('resetLab', '', icon('restore', 16) + ' Reset', '', 'outlined')}${btn('saveLab', '', icon('save', 16) + label, '', 'primary')}</div>
         ${plotting}<div class="field-controls">${adjust}<small id="feedback"></small></div></article>`
     },
-    adjust(field, value) {
+    adjust(field: 'phase' | 'slant', value: number) {
       if (field === 'slant') slant = value
       if (field === 'phase') phase = value
     },
@@ -199,20 +223,20 @@ export function fieldDesk() {
       average.clear()
     },
     reset,
-    draw(canvas, feedback, now) {
-      if (!active || !canvas) return
+    draw(canvas: HTMLCanvasElement, feedback: HTMLElement | null, now: number) {
+      if (!active || !feedback) return
       if (active === 'fax') {
-        const slot = canvas.closest('.fax-chart')
+        const slot = canvas.closest<HTMLElement>('.fax-chart')!
         const follow = slot.scrollTop + slot.clientHeight >= slot.scrollHeight - 8
-        const previous = +canvas.dataset.drawn || 0
+        const previous = Number(canvas.dataset.drawn) || 0
         const params = phase + '/' + slant
         const from =
           canvas.dataset.params !== params || previous > fax.total || fax.total > 2400 ? 0 : previous
         if (previous !== fax.total || canvas.dataset.params !== params) {
           paintFax(canvas, fax, phase, slant, from)
-          canvas.dataset.drawn = fax.total
+          canvas.dataset.drawn = String(fax.total)
           canvas.dataset.params = params
-          slot.style.setProperty('--lines', fax.rows.length)
+          slot.style.setProperty('--lines', String(fax.rows.length))
           if (follow) slot.scrollTop = slot.scrollHeight
         }
         feedback.textContent = fax.rows.length + ' lines'
@@ -251,7 +275,7 @@ export function fieldDesk() {
               center + (i / values.length - 0.5) * rate,
               n,
               reference?.[i],
-              reference ? n - reference[i] : ''
+              reference ? n - reference[i]! : ''
             ].join(',')
           )
         ]
