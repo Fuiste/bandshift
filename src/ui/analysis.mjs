@@ -37,7 +37,7 @@ function control(s, job) {
       )
     return btn('power', '', icon('stop', 14, true) + ' Stop ' + jobs[job], '', 'outlined')
   }
-  if (job === 'adsb' && s.inputs.sbs)
+  if (job === 'adsb' && s.inputs.sbs && s.config.source === 'demo')
     return btn(
       'dialog',
       'inputs',
@@ -131,7 +131,7 @@ export function airspace(s, v, tracks, now) {
         'Independent SBS feed',
         s.feed === 'connected'
           ? 'Waiting for the first aircraft report. This feed works alongside your receiver.'
-          : 'Check the SBS host and port under Flight feed. The station will retry without retuning your radio.'
+          : 'Check the SBS host and port in source settings. The station will retry without retuning your radio.'
       )
     : empty(
         active ? 'Listening' : 'Standby',
@@ -152,7 +152,7 @@ export function airspace(s, v, tracks, now) {
     )
     .join('')
   return `<main class="split flight"><article class="workspace">
-    <div class="bar"><h2>${icon('plane', 20)}Airspace</h2>${stamp(s, 'adsb')}<div class="spacer"></div><small class="optional">1090 MHz</small>${control(s, 'adsb')}</div>
+    <div class="bar"><h2>${icon('plane', 20)}Airspace</h2>${stamp(s, 'adsb')}<div class="spacer"></div>${s.inputs.sbs && s.config.source !== 'demo' ? btn('dialog', 'inputs', icon('config', 16), 'Configure independent SBS feed', 'outlined') : '<small class="optional">1090 MHz</small>'}${control(s, 'adsb')}</div>
     <div class="map"><canvas id="sound"></canvas>${s.flights
       .filter(located)
       .map((a) => contact(a, a === f))
