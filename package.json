@@ -13,6 +13,7 @@
   },
   "scripts": {
     "check": "tsc --noEmit",
+    "bench:flights": "pnpm run build:app && electron scripts/bench-flights.cjs",
     "build:app": "node scripts/build.mjs",
     "build:native": "node scripts/native.mjs",
     "build": "pnpm run check && pnpm run build:native && pnpm run build:app",
