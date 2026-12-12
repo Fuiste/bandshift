@@ -204,26 +204,29 @@ inline bool preamble(const float* m) {
 
 // Express time in twelfths of a microsecond. Each sample spans five ticks
 // and a bit spans twelve. Integrate the leading six ticks minus the trailing
-// six. The coefficients are signed overlaps with consecutive sample bins.
-inline bool one(const float* magnitude, int tick) {
+// six. Try three pulse shapes to allow for front-end filtering. The first
+// uses exact overlaps. The others taper edges or compare just the centers.
+using Kernel = std::array<std::array<int, 4>, 5>;
+constexpr Kernel shapes[] = {
+    {{{5,-3,-2,0}, {4,-1,-3,0}, {3,1,-4,0}, {2,3,-5,0}, {1,5,-5,-1}}},
+    {{{6,-4,-2,0}, {6,-1,-5,0}, {5,1,-6,0}, {2,4,-6,0}, {0,1,-1,0}}},
+    {{{1,-1,0,0}, {1,0,-1,0}, {1,0,-1,0}, {0,1,-1,0}, {0,1,-1,0}}}
+};
+
+inline bool one(const float* magnitude, int tick, const Kernel& kernel) {
     const int i = tick / 5;
     const auto* m = magnitude + i;
     // At a late phase only a fraction of the last sample would be outside
     // the window. Hold its edge value so exactly 288 samples suffice.
-    const float last = m[(std::min)(2, frameSamples - 1 - i)];
-    switch (tick % 5) {
-        case 0: return 5*m[0] > 3*m[1] + 2*last;
-        case 1: return 4*m[0] > m[1] + 3*last;
-        case 2: return 3*m[0] + m[1] > 4*last;
-        case 3: return 2*m[0] + 3*m[1] > 5*last;
-        default: return m[0] + 5*m[1] > 5*last + m[(std::min)(3, frameSamples - 1 - i)];
-    }
+    const auto& k = kernel[tick % 5];
+    const int last = frameSamples - 1 - i;
+    return k[0]*m[0] + k[1]*m[1] + k[2]*m[(std::min)(2,last)] + k[3]*m[(std::min)(3,last)] > 0;
 }
 
 inline std::optional<Frame> demodulate(const float* m) {
     if (!preamble(m)) return {};
-    for (int phase : {0, -1, 1, -2, 2}) {
-        const auto bit = [=](int n) { return one(m, 96 + phase + 12 * n); };
+    for (const auto& shape : shapes) for (int phase : {0, -1, 1, -2, 2}) {
+        const auto bit = [&](int n) { return one(m, 96 + phase + 12 * n, shape); };
         if (!bit(0) || bit(1) || bit(2) || bit(3) || !bit(4)) continue; // DF17
         Frame frame{};
         frame[0] = 17 << 3;
