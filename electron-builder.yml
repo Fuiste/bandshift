@@ -1,0 +1,38 @@
+appId: com.fuiste.bandshift
+productName: Bandshift
+electronDist: node_modules/electron/dist
+directories:
+  output: release
+  buildResources: packaging
+asar: true
+npmRebuild: false
+files:
+  - dist/**
+  - "!dist/bin/**"
+  - "!node_modules/**"
+  - "!**/*.map"
+extraResources:
+  - from: dist/bin
+    to: bin
+    filter: ["bandshift-dsp.exe"]
+extraFiles:
+  - from: packaging/bandshift.cmd
+    to: bin/bandshift.cmd
+win:
+  icon: packaging/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  artifactName: bandshift-${version}-windows-${arch}.${ext}
+nsis:
+  artifactName: bandshift-${version}-windows-x64-setup.exe
+  oneClick: false
+  allowElevation: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  runAfterFinish: false
+  deleteAppDataOnUninstall: false

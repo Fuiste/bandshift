@@ -16,10 +16,10 @@
     "build:app": "node scripts/build.mjs",
     "build:native": "node scripts/native.mjs",
     "build": "pnpm run check && pnpm run build:native && pnpm run build:app",
-    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts src/ui/tests/*.mjs",
     "start": "electron .",
     "cli": "node dist/cli.cjs",
-    "package": "pnpm run build && electron-builder --win nsis --x64 --publish never"
+    "package": "pnpm run build && electron-builder --win --x64 --publish never"
   },
   "dependencies": {
     "effect": "4.1.7"
