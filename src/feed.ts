@@ -1,5 +1,7 @@
 import { createConnection } from 'node:net'
-import { Clock, Effect, Stream } from 'effect'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Stream from 'effect/Stream'
 import * as NodeStream from '@effect/platform-node/NodeStream'
 import { attempt, failure, fault, type Fault } from './fault.ts'
 import type { Flight } from './domain.ts'

@@ -1,4 +1,5 @@
-import { Effect, Scheduler } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Scheduler from 'effect/Scheduler'
 import { runConsole } from './runtime.ts'
 import { mount } from './surface.ts'
 

@@ -1,4 +1,4 @@
-import { Schema as S } from 'effect'
+import * as S from 'effect/Schema'
 
 export const rate = 2400000
 export const audioRate = 48000

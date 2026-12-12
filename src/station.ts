@@ -1,19 +1,17 @@
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
-import {
-  Clock,
-  Context,
-  Deferred,
-  Effect,
-  Exit,
-  FileSystem,
-  Layer,
-  PubSub,
-  Queue,
-  Ref,
-  Schema,
-  Scope,
-  Stream
-} from 'effect'
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as FileSystem from 'effect/FileSystem'
+import * as Layer from 'effect/Layer'
+import * as PubSub from 'effect/PubSub'
+import * as Queue from 'effect/Queue'
+import * as Ref from 'effect/Ref'
+import * as Schema from 'effect/Schema'
+import * as Scope from 'effect/Scope'
+import * as Stream from 'effect/Stream'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import {

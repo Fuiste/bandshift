@@ -24,7 +24,7 @@ const licenses = [
   'effect',
   '@effect/platform-node',
   '@effect/platform-node-shared',
-  'undici',
+  'ws',
   'electron'
 ].map((p) => p + '\n' + readFileSync('node_modules/' + p + '/LICENSE', 'utf8'))
 licenses.push(readFileSync('node_modules/effect/THIRD_PARTY_NOTICES.md', 'utf8'))

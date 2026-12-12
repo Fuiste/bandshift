@@ -1,4 +1,7 @@
-import { Data, Effect, Runtime, Schema } from 'effect'
+import * as Data from 'effect/Data'
+import * as Effect from 'effect/Effect'
+import * as Runtime from 'effect/Runtime'
+import * as Schema from 'effect/Schema'
 import { StationClient } from '../client.ts'
 import { Command, type Mode, type Patch, type Plan } from '../domain.ts'
 import { readBookmarks } from '../import.ts'

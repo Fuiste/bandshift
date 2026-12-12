@@ -1,4 +1,5 @@
-import { Data, Effect } from 'effect'
+import * as Data from 'effect/Data'
+import * as Effect from 'effect/Effect'
 
 export type Area = 'command' | 'driver' | 'storage' | 'feed' | 'capture'
 

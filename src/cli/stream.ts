@@ -1,4 +1,7 @@
-import { Effect, Predicate, Stdio, Stream } from 'effect'
+import * as Effect from 'effect/Effect'
+import * as Predicate from 'effect/Predicate'
+import * as Stdio from 'effect/Stdio'
+import * as Stream from 'effect/Stream'
 import { StationClient } from '../client.ts'
 import type { StationEvent } from '../contract.ts'
 import { invalid } from './operations.ts'

@@ -1,4 +1,8 @@
-import { Data, Effect, FileSystem, Result, Schema as S } from 'effect'
+import * as Data from 'effect/Data'
+import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
+import * as Result from 'effect/Result'
+import * as S from 'effect/Schema'
 import type { Memory, Mode } from './domain.ts'
 
 // Numeric modes in SDR++ frequency_manager. DSB and RAW have no lossless

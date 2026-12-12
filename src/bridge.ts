@@ -1,4 +1,4 @@
-import { Schema as S } from 'effect'
+import * as S from 'effect/Schema'
 import { ClientCommand, type Command } from './domain.ts'
 import type { Control, Reply } from './contract.ts'
 import type { BookmarkPreview } from './import.ts'

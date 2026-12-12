@@ -1,4 +1,5 @@
-import { Data, Effect } from 'effect'
+import * as Data from 'effect/Data'
+import * as Effect from 'effect/Effect'
 import type { Bridge, DesktopCommand } from '../bridge.ts'
 import type { Request } from './program.ts'
 import type { Result } from './messages.ts'
