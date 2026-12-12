@@ -81,6 +81,8 @@ const missing = (error: unknown) =>
   Predicate.hasProperty(error.cause, 'code') &&
   ['ENOENT', 'ECONNREFUSED', 'EPIPE', 'ECONNRESET', 'UND_ERR_SOCKET'].includes(String(error.cause.code))
 
+class Starting extends Data.TaggedError('Starting') {}
+
 const makeClient = (key: string, start: Effect.Effect<void, ClientError>) =>
   Effect.gen(function* () {
     const http = (yield* HttpClient.HttpClient).pipe(
@@ -90,27 +92,28 @@ const makeClient = (key: string, start: Effect.Effect<void, ClientError>) =>
       HttpClient.withScope
     )
     const ready = Effect.gen(function* () {
-      const response = yield* http.get('/ready').pipe(Effect.flatMap(check))
+      const response = yield* http.get('/ready')
+      // The pipe is reserved before the station opens its store and drivers.
+      if (response.status === 503) return yield* Effect.fail(new Starting())
+      yield* check(response)
       const hello = yield* response.json
       if (!Predicate.hasProperty(hello, 'version') || hello.version !== apiVersion)
         return yield* Effect.fail(failure('Incompatible station. Stop the previous version first.'))
     }).pipe(Effect.scoped, timeout(900))
     const gate = yield* Semaphore.make(1)
-    const ensure = ready.pipe(
-      Effect.catchIf(missing, () =>
-        start.pipe(
-          Effect.andThen(
-            ready.pipe(
-              Effect.retry({ schedule: Schedule.spaced(80), while: missing, times: 100 }),
-              Effect.catchIf(missing, () =>
-                Effect.fail(
-                  failure('Station start failed. Run bandshift serve in a terminal to inspect startup.')
-                )
-              )
-            )
-          )
+    const unavailable = (error: unknown) => error instanceof Starting || missing(error)
+    const wait = ready.pipe(
+      Effect.retry({ schedule: Schedule.spaced(80), while: unavailable, times: 100 }),
+      Effect.catchIf(unavailable, () =>
+        Effect.fail(
+          failure('Station start failed. Run bandshift serve in a terminal to inspect startup.')
         )
       ),
+      Effect.mapError(clientError)
+    )
+    const ensure = ready.pipe(
+      Effect.catchIf(missing, () => Effect.andThen(start, wait)),
+      Effect.catchTag('Starting', () => wait),
       Effect.mapError(clientError),
       gate.withPermit
     )
@@ -134,6 +137,10 @@ const makeClient = (key: string, start: Effect.Effect<void, ClientError>) =>
         const disconnected = failure('Station disconnected')
         return response.stream.pipe(
           Stream.mapError(() => disconnected),
+          Stream.timeoutOrElse({
+            duration: 30000,
+            orElse: () => Stream.fail(failure('Station stream timed out'))
+          }),
           Stream.mapEffect((chunk) => Effect.try({ try: () => push(chunk), catch: clientError })),
           Stream.flattenIterable,
           Stream.concat(Stream.fail(disconnected))
