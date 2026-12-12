@@ -44,7 +44,7 @@ export const selected = (s: State) =>
 export const source = (s: State) => s.sources.find((p) => p.id === s.config.source)
 export const modelName = (d: Source | undefined) =>
   d?.id === 'soapy' ? 'Configured device' : (d?.model ?? 'Choose a receiver')
-export const span = (s: State, view: View) => (source(s)?.rate ?? 0) / 2 ** view.zoom
+export const span = (s: State, view: Pick<View, 'zoom'>) => (source(s)?.rate ?? 0) / 2 ** view.zoom
 export const spectrumKey = (s: State) =>
   JSON.stringify([
     s.running,

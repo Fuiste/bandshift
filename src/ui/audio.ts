@@ -19,42 +19,42 @@ export function audioHistory() {
       tail = 0
       peaks.fill(0)
     },
-    push(bytes) {
+    push(bytes: Uint8Array) {
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
       for (let n = 0; n + 1 < bytes.length; n += 2) {
         const sample = view.getInt16(n, true)
         const i = tail++ % HISTORY,
           j = Math.floor(i / WINDOW)
         if (i % WINDOW === 0) peaks[j] = 0
-        peaks[j] = Math.max(peaks[j], Math.abs(sample))
+        peaks[j] = Math.max(peaks[j]!, Math.abs(sample))
         pcm[i] = sample
       }
     },
-    read(start, output) {
+    read(start: number, output: Float32Array) {
       for (let n = 0; n < output.length; n++) {
         const i = start + n
-        output[n] = i < this.first || i >= tail ? 0 : pcm[i % HISTORY] / 32768
+        output[n] = i < this.first || i >= tail ? 0 : pcm[i % HISTORY]! / 32768
       }
     },
-    peak(start, end) {
+    peak(start: number, end: number) {
       let peak = 0
       for (
         let i = Math.floor(Math.max(this.first, start) / WINDOW);
         i < Math.min(tail, end) / WINDOW;
         i++
       ) {
-        peak = Math.max(peak, peaks[i % peaks.length])
+        peak = Math.max(peak, peaks[i % peaks.length]!)
       }
       return peak / 32768
     }
   }
 }
 
-export function monitor(report) {
+export function monitor(report: (message: string) => void) {
   const history = audioHistory()
-  const scheduled = new Set()
-  let context,
-    output,
+  const scheduled = new Set<AudioBufferSourceNode>()
+  let context: AudioContext | undefined,
+    output: GainNode | undefined,
     playing = true,
     muted = false,
     volume = 64,
@@ -72,7 +72,7 @@ export function monitor(report) {
     scheduled.clear()
   }
   function level() {
-    if (output)
+    if (output && context)
       output.gain.setTargetAtTime(muted || preview ? 0 : volume / 100, context.currentTime, 0.009)
   }
   function activate() {
@@ -87,7 +87,7 @@ export function monitor(report) {
     }
   }
   function feed() {
-    if (!playing || context?.state !== 'running') return
+    if (!playing || !output || context?.state !== 'running') return
     const now = context.currentTime
     queued = Math.max(history.first, queued)
     // Bound latency after a suspended window or a stalled renderer.
@@ -126,7 +126,7 @@ export function monitor(report) {
       return playing && context?.state === 'suspended'
     },
     activate,
-    push(bytes) {
+    push(bytes: Uint8Array) {
       history.push(bytes)
       if (!context && playing) activate()
       feed()
@@ -147,7 +147,7 @@ export function monitor(report) {
         feed()
       }
     },
-    preview(active) {
+    preview(active: boolean) {
       preview = active
       level()
     },
@@ -155,12 +155,12 @@ export function monitor(report) {
       muted = !muted
       level()
     },
-    setVolume(value) {
+    setVolume(value: number) {
       volume = value
       muted = false
       level()
     },
-    seek(seconds) {
+    seek(seconds: number) {
       silence()
       activate()
       playing = true
@@ -168,7 +168,7 @@ export function monitor(report) {
       queued = Math.max(history.first, history.end - Math.round(seconds * RATE))
       feed()
     },
-    draw(c, width, height) {
+    draw(c: CanvasRenderingContext2D, width: number, height: number) {
       const head = Math.floor((1 - this.delay / 60) * (width - 1))
       c.clearRect(0, 0, width, height)
       for (let x = 0; x < width; x += 3) {

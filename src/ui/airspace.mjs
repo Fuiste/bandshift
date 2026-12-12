@@ -1,5 +1,5 @@
 import { cities } from './cities.mjs'
-import { orange } from './spectrum.mjs'
+import { orange } from './spectrum.ts'
 
 // Project once into local nautical miles. Pan, scale and viewport placement
 // apply the same affine transform to the chart, aircraft and five-minute trails.

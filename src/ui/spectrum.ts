@@ -1,9 +1,24 @@
+import type { Config, Mode, State } from '../domain.ts'
+import type { View } from './model.ts'
+import type { Sample } from './runtime.ts'
+type Canvas = CanvasRenderingContext2D
+type Rgb = [number, number, number]
+type Row = Uint8Array | undefined
+type Palette = { width: number; offset: number; lo: number; hi: number; bw: number; black: number }
+type Frozen = {
+  bins: Row
+  peak: Row
+  history: Row[]
+  stamp: number | undefined
+  measurements: Levels | undefined
+}
+export type Levels = ReturnType<typeof measure>
 import { clamp, fmt, span } from './model.ts'
 
 export const orange = '#ff642b',
   ivory = '#eeeadd',
   steel = '#9eb0bc'
-export function line(c, x, y, X, Y, color, size = 1) {
+export function line(c: Canvas, x: number, y: number, X: number, Y: number, color: string, size = 1) {
   c.beginPath()
   c.lineWidth = size
   c.strokeStyle = color
@@ -11,18 +26,18 @@ export function line(c, x, y, X, Y, color, size = 1) {
   c.lineTo(X, Y)
   c.stroke()
 }
-export function frameCanvas(el) {
+export function frameCanvas(el: HTMLCanvasElement): [Canvas, number, number] {
   const rect = el.getBoundingClientRect(),
     d = Math.min(devicePixelRatio, 2)
   if (el.width !== Math.round(rect.width * d) || el.height !== Math.round(rect.height * d)) {
     el.width = Math.round(rect.width * d)
     el.height = Math.round(rect.height * d)
   }
-  const c = el.getContext('2d')
+  const c = el.getContext('2d')!
   c.setTransform(d, 0, 0, d, 0, 0)
   return [c, rect.width, rect.height]
 }
-function layout(w, h) {
+function layout(w: number, h: number) {
   const left = 50,
     right = w - 5,
     size = right - left,
@@ -30,17 +45,20 @@ function layout(w, h) {
   const top = Math.round(h * 0.47)
   return { left, right, size, mid, top, base: top + 36 }
 }
-export function tuneAt(width, x, s, v) {
+export function tuneAt(width: number, x: number, s: State, v: View) {
   const { left, size } = layout(width, 0)
   const { hz, step } = s.config
   const cursor = hz + (clamp((x - left) / size, 0, 1) - 0.5) * span(s, v)
   return Math.round(cursor / step) * step
 }
-const ramp = (stops) =>
+const ramp = (stops: Rgb[]) =>
   Array.from({ length: 256 }, (_, n) => {
     const d = (n * (stops.length - 1)) / 256,
       i = Math.floor(d)
-    return stops[i].map((v, j) => Math.round(v + (stops[i + 1][j] - v) * (d - i)))
+    const a = stops[i]!,
+      b = stops[i + 1]!
+    const mix = (j: 0 | 1 | 2) => Math.round(a[j] + (b[j] - a[j]) * (d - i))
+    return [mix(0), mix(1), mix(2)] as const
   })
 const cold = ramp([
   [10, 16, 24],
@@ -64,19 +82,24 @@ const warm = ramp([
   [255, 203, 129],
   [255, 234, 200]
 ])
-const db = (n) => (n * 128) / 255 - 128
+const db = (n: number) => (n * 128) / 255 - 128
 const samplePeriod = 100
 const rows = 250
 
-export function passband(mode, bw) {
+export function passband(mode: Mode, bw: number): [number, number] {
   if (mode === 'USB') return [200, 200 + bw]
   if (mode === 'LSB') return [-200 - bw, -200]
   return [-bw / 2, bw / 2]
 }
-export function measure(bins, peak, config, rate) {
+export function measure(
+  bins: Uint8Array,
+  peak: number,
+  config?: Pick<Config, 'mode' | 'bw'>,
+  rate = 2400000
+) {
   if (config) {
     const [low, high] = passband(config.mode, config.bw)
-    const bin = (hz) => bins.length / 2 + (hz * bins.length) / rate
+    const bin = (hz: number) => bins.length / 2 + (hz * bins.length) / rate
     const first = Math.ceil(bin(low))
     const last = Math.floor(bin(high))
     // Narrow filters may not contain a bin center. Use the nearest bin and
@@ -84,14 +107,14 @@ export function measure(bins, peak, config, rate) {
     const middle = Math.round(bin((low + high) / 2))
     let strongest = 0
     for (let i = Math.min(first, middle); i <= Math.max(last, middle); i++)
-      strongest = Math.max(strongest, bins[i])
+      strongest = Math.max(strongest, bins[i] ?? 0)
     peak = db(strongest)
   }
   const histogram = new Uint16Array(256)
-  for (const n of bins) histogram[n]++
+  for (const n of bins) histogram[n]!++
   let sum = 0,
     mid = 0
-  while (mid < 255 && (sum += histogram[mid]) < bins.length / 2) mid++
+  while (mid < 255 && (sum += histogram[mid]!) < bins.length / 2) mid++
   const floor = db(mid)
   return { peak, floor, snr: peak - floor }
 }
@@ -99,9 +122,15 @@ export function measure(bins, peak, config, rate) {
 // Each line spans 100 ms of elapsed time. Blank lines denote unobserved intervals.
 export function spectrum(raster = document.createElement('canvas')) {
   const brush = raster.getContext('2d')
-  let current, frozen, peak, lastStamp, palette, measurements
-  const history = new Array(rows)
-  function paintRow(stamp, bins) {
+  let current: Row,
+    frozen: Frozen | undefined,
+    peak: Row,
+    lastStamp: number | undefined,
+    palette: Palette | undefined,
+    measurements: Levels | undefined
+  const history = new Array<Row>(rows)
+  function paintRow(stamp: number, bins?: Uint8Array) {
+    if (!palette || !brush) return
     const { width, offset, lo, hi } = palette
     const y = stamp % rows
     if (!bins) {
@@ -111,8 +140,8 @@ export function spectrum(raster = document.createElement('canvas')) {
     const row = brush.createImageData(width, 1)
     for (let x = 0; x < width; x++) {
       const table = x >= lo && x <= hi ? warm : cold
-      const intensity = clamp(Math.round((db(bins[x + offset]) - palette.black) * 4.8), 0, 255)
-      const rgb = table[intensity]
+      const intensity = clamp(Math.round((db(bins[x + offset]!) - palette.black) * 4.8), 0, 255)
+      const rgb = table[intensity]!
       row.data[x * 4] = rgb[0]
       row.data[x * 4 + 1] = rgb[1]
       row.data[x * 4 + 2] = rgb[2]
@@ -120,7 +149,7 @@ export function spectrum(raster = document.createElement('canvas')) {
     }
     brush.putImageData(row, 0, y)
   }
-  function draw(el, s, view) {
+  function draw(el: HTMLCanvasElement, s: State, view: View) {
     const [c, w, h] = frameCanvas(el)
     const { left, right, size, mid, top, base } = layout(w, h)
     const { hz, bw } = s.config
@@ -134,7 +163,7 @@ export function spectrum(raster = document.createElement('canvas')) {
     const offset = ((bins?.length || 2048) - width) / 2
 
     const height = h - base
-    const yFor = (level) => clamp(-level / 110, 0, 1) * top
+    const yFor = (level: number) => clamp(-level / 110, 0, 1) * top
     const ticks = w < 820 || range < 120000 ? 8 : 12
     c.fillStyle = '#10171e'
     c.fillRect(0, 0, w, h)
@@ -158,10 +187,10 @@ export function spectrum(raster = document.createElement('canvas')) {
       const fill = c.createLinearGradient(0, 0, 0, top)
       fill.addColorStop(0, '#8ba4b899')
       fill.addColorStop(1, '#627c9040')
-      const trace = (values, color, paint) => {
+      const trace = (values: Uint8Array, color: string, paint?: string | CanvasGradient) => {
         c.beginPath()
         for (let i = 0; i < width; i++)
-          c.lineTo(left + (i / width) * size, yFor(db(values[i + offset])))
+          c.lineTo(left + (i / width) * size, yFor(db(values[i + offset]!)))
         c.strokeStyle = color
         c.lineWidth = paint ? 1.2 : 1
         c.stroke()
@@ -182,7 +211,7 @@ export function spectrum(raster = document.createElement('canvas')) {
       c.clip()
       trace(bins, orange, '#ff62253b')
       c.restore()
-      const stamp = frozen?.stamp ?? lastStamp
+      const stamp = frozen?.stamp ?? lastStamp ?? 0
       if (!palette || palette.width !== width || palette.bw !== bw) {
         palette = {
           width,
@@ -190,7 +219,7 @@ export function spectrum(raster = document.createElement('canvas')) {
           lo: width * (0.5 + low / range),
           hi: width * (0.5 + high / range),
           bw,
-          black: (frozen?.measurements ?? measurements).floor - 9
+          black: ((frozen?.measurements ?? measurements)?.floor ?? -100) - 9
         }
         raster.width = width
         raster.height = rows
@@ -258,7 +287,7 @@ export function spectrum(raster = document.createElement('canvas')) {
       current = frozen = peak = palette = lastStamp = measurements = undefined
     },
     // A frozen view captures immutable frames. Live history keeps moving beneath it.
-    hold(on) {
+    hold(on: boolean) {
       frozen = on
         ? {
             bins: current,
@@ -273,14 +302,14 @@ export function spectrum(raster = document.createElement('canvas')) {
     clearPeak() {
       peak = undefined
     },
-    push(event, view, time, state) {
+    push(event: Extract<Sample, { type: 'spectrum' }>, view: View, time: number, state: State) {
       const { bins } = event
-      if (!bins.length) return
+      if (bins.length !== 2048) return
       measurements = measure(bins, event.peak, state.config, span(state, { zoom: 0 }))
       current = bins
       if (view.peak) {
         if (!peak) peak = bins.slice()
-        else for (let i = 0; i < bins.length; i++) peak[i] = Math.max(peak[i], bins[i])
+        else for (let i = 0; i < bins.length; i++) peak[i] = Math.max(peak[i]!, bins[i]!)
       }
       const stamp = Math.floor(time / samplePeriod)
       const first = Math.max(stamp - rows, lastStamp ?? stamp)

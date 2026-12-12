@@ -1,7 +1,7 @@
 import type { Model } from './program.ts'
 import { button, submit, type Intent } from './messages.ts'
 import { mhz } from './model.ts'
-import { tuneAt } from './spectrum.mjs'
+import { tuneAt } from './spectrum.ts'
 import { closest } from './analysis.mjs'
 import type { Dispatch } from './runtime.ts'
 

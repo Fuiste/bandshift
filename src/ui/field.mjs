@@ -1,6 +1,6 @@
-import { faxReceiver, faxWidth, integrator, lineOffset, nearPeak } from './instruments.mjs'
+import { faxReceiver, faxWidth, integrator, lineOffset, nearPeak } from './instruments.ts'
 import { btn, range } from './receiver.mjs'
-import { frameCanvas, line, orange, steel, ivory } from './spectrum.mjs'
+import { frameCanvas, line, orange, steel, ivory } from './spectrum.ts'
 import { clamp, fmt, mhz } from './model.ts'
 
 const experiment = (c) => {
