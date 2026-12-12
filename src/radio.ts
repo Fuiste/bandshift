@@ -1,5 +1,6 @@
 import {
   ByteSize,
+  Clock,
   Context,
   Deferred,
   Effect,
@@ -170,11 +171,13 @@ const write = (target: Writable, data: Uint8Array | string) =>
     }
   })
 
+const monotonicMillis = Effect.map(Clock.monotonicTimeNanos, (time) => Number(time) / 1e6)
+
 const fileFeed = Effect.fn('Radio.replay')(function* (file: string, size: number, dest: Writable) {
   const fs = yield* FileSystem.FileSystem
   let total = 0,
     bytes = 0,
-    origin = performance.now()
+    origin = yield* monotonicMillis
   yield* fs.stream(file, { chunkSize: 96000, bytesToRead: ByteSize.bytes(size) }).pipe(
     Stream.mapError(fault('driver')),
     Stream.runForEach((data) =>
@@ -182,10 +185,11 @@ const fileFeed = Effect.fn('Radio.replay')(function* (file: string, size: number
         yield* write(dest, data)
         total += data.length
         bytes += data.length
-        const wait = origin + (bytes * 500) / rate - performance.now()
+        const now = yield* monotonicMillis
+        const wait = origin + (bytes * 500) / rate - now
         if (wait > 0) yield* Effect.sleep(wait)
         if (wait < -250) {
-          origin = performance.now()
+          origin = now
           bytes = 0
         }
       })
@@ -244,13 +248,13 @@ const remoteFeed = Effect.fn('Radio.tcp')(function* (c: Config, tcp: string, des
           // rtl_tcp never confirms when the requested center takes effect.
           discarded = data.length - taken
           settleBytes = discarded + (2 * rate * settleMs) / 1000
-          settleUntil = performance.now() + settleMs
+          settleUntil = (yield* monotonicMillis) + settleMs
           return
         }
         if (settleUntil) {
           const offset = discarded
           discarded += data.length
-          if (discarded <= settleBytes || performance.now() < settleUntil) return
+          if (discarded <= settleBytes || (yield* monotonicMillis) < settleUntil) return
           // A TCP read can end between I and Q. Resume on an even byte.
           const first = Math.max(offset, settleBytes)
           const skip = first + (first % 2) - offset

@@ -1,5 +1,5 @@
 import { createConnection } from 'node:net'
-import { Effect, Stream } from 'effect'
+import { Clock, Effect, Stream } from 'effect'
 import * as NodeStream from '@effect/platform-node/NodeStream'
 import { attempt, failure, fault, type Fault } from './fault.ts'
 import type { Flight } from './domain.ts'
@@ -90,7 +90,7 @@ const connection = Effect.fn('Sbs.connect')(function* (
   let carry: string | null = '',
     bytes = 0,
     rows = 0
-  let window = performance.now()
+  let window = yield* Clock.monotonicTimeNanos
   yield* NodeStream.fromReadable<Buffer, Fault>({
     evaluate: () => socket,
     onError: fault('feed'),
@@ -99,8 +99,8 @@ const connection = Effect.fn('Sbs.connect')(function* (
   }).pipe(
     Stream.runForEach((chunk) =>
       Effect.gen(function* () {
-        const now = performance.now()
-        if (now - window >= 1000) {
+        const now = yield* Clock.monotonicTimeNanos
+        if (now - window >= 1_000_000_000n) {
           window = now
           bytes = rows = 0
         }
