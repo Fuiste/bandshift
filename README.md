@@ -2,7 +2,7 @@
 
 a receive-only radio workstation for windows x64. tune a broadcast, rewind the last minute, look for repeating bursts or switch the receiver to 1090 mhz and follow aircraft. the electron desktop and command line control the same local station.
 
-**[windows installer](https://github.com/Fuiste/bandshift/releases/download/v0.2.1/bandshift-0.2.1-windows-x64-setup.exe)** · [portable zip](https://github.com/Fuiste/bandshift/releases/download/v0.2.1/bandshift-0.2.1-windows-x64.zip) · [sha-256 checksums](https://github.com/Fuiste/bandshift/releases/download/v0.2.1/SHA256SUMS.txt) · [all releases](https://github.com/Fuiste/bandshift/releases)
+**[windows installer](https://github.com/Fuiste/bandshift/releases/download/v0.2.2/bandshift-0.2.2-windows-x64-setup.exe)** · [portable zip](https://github.com/Fuiste/bandshift/releases/download/v0.2.2/bandshift-0.2.2-windows-x64.zip) · [sha-256 checksums](https://github.com/Fuiste/bandshift/releases/download/v0.2.2/SHA256SUMS.txt) · [all releases](https://github.com/Fuiste/bandshift/releases)
 
 ![bandshift receiving live wideband fm on a nooelec at 94.9 mhz, with the spectrum, waterfall, gain and audio history visible](docs/screenshots/receiver.png)
 
@@ -12,7 +12,7 @@ a receive-only radio workstation for windows x64. tune a broadcast, rewind the l
 
 **upgrading from 0.1.x** — the wire protocol and profile format are compatible. finish recordings, close the old window and run `bin\bandshift.cmd station shutdown` from the old app folder before upgrading. otherwise the new desktop can reconnect to the previous background station.
 
-1. download the installer and run it for your windows account, or extract the **entire** portable zip and open `Bandshift.exe`. both include the station, cli, native dsp worker and desktop. no node installation is needed. the binaries are unsigned. compare `Get-FileHash .\bandshift-0.2.1-windows-x64-setup.exe -Algorithm SHA256` with the published sums.
+1. download the installer and run it for your windows account, or extract the **entire** portable zip and open `Bandshift.exe`. both include the station, cli, native dsp worker and desktop. no node installation is needed. the binaries are unsigned. compare `Get-FileHash .\bandshift-0.2.2-windows-x64-setup.exe -Algorithm SHA256` with the published sums.
 2. close other apps using the same tuner. if your rtl-sdr already works in sdr++ or adsb1090, bandshift checks their usual windows locations for `rtlsdr.dll`. usb drivers and vendor libraries are separate. see [receiver setup](docs/radio.md#select-an-input) for search paths and overrides.
 3. on first launch a lone rtl receiver is selected and idle. click **start** or press **space**. to try it without hardware, open the source selector at upper right and choose **demo**. selecting an input starts it.
 4. press **f** to enter a frequency in mhz. try a local fm station in **wfm**. the included memories are seattle examples. use **memories → import** to preview and merge an sdr++ bookmark file.
