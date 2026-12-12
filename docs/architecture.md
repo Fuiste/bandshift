@@ -21,6 +21,7 @@ one station owns the tuner for a profile. electron and the cli can both leave wi
 | independent sbs feed | scoped connection and reconnect loop | changing the endpoint discards old reports without retuning the receiver |
 | electron window | ipc handlers, in-flight requests, one event subscription | closing releases the client while the station keeps running |
 | renderer | model, dispatch queue, timers, audio and canvas resources | page teardown interrupts outstanding commands and disposes the surface |
+| chart request | one web worker and an offscreen canvas | a new request cancels the old one. the worker exits after transferring its bitmap or on interruption |
 | cli invocation | client layer, request or streaming sink | completion, limits or interruption release the connection |
 
 expected failures travel through the effect error channel. the station distinguishes command, driver, storage, capture and feed faults. client and desktop errors are translated at their respective boundaries. an ordinary receiver warning leaves controls available. a terminal subscription failure offers reconnect.
@@ -33,6 +34,38 @@ expected failures travel through the effect error channel. the station distingui
 - [the native worker](../native/main.cpp) processes 2.4 million complex samples per second. the station sends framed pcm and fft data separately from json control messages. each broadcast is encoded once. slow clients have bounded queues and can lose telemetry. a client that would miss control state is disconnected.
 - [the renderer runtime](../src/ui/runtime.ts) uses a queue for control messages, scoped fibers for timers and a single active request. sequence numbers discard stale replies. pcm and fft blocks go directly to bounded buffers. [the map](../src/ui/airspace.ts) reuses terrain and contact geometry while the viewport changes.
 - the model, message, update and command separation follows [foldkit](https://foldkit.dev/). the project’s [transition advice](https://foldkit.dev/blog/foldkit-joins-effect) discourages starting new applications on 0.x. the runtime uses effect v4 directly and retains the existing canvas and web audio implementation.
+
+## offline chart data
+
+the station saves the map center per profile. zoom and range rings belong to the desktop view. [the projection](../src/ui/projection.ts) uses great-circle distance and bearing from the saved center to place aircraft, trails and geography on the same grid. at **200 nm**, the shorter side spans 420 nautical miles. that leaves 10 nm beyond the circle on each side. the second click restores the previous zoom.
+
+[the chart loader](../src/ui/chart.ts) starts a scoped [web worker](../src/ui/atlas-worker.ts) when it needs a new region. the worker reads nearby 5° cells from the bundled vector index and draws coastlines, lakes, rivers, urban areas, major roads and boundaries into an offscreen canvas. it transfers the bitmap to the renderer.
+
+[the background layer](../src/ui/background.ts) keeps one chart across workspace changes. [its coverage](../src/ui/cartography.ts) includes room for zooming and most resizes. a larger view keeps the current chart visible while a replacement loads. changing the center clears the old geography immediately. labels and aircraft stay separate from the bitmap.
+
+### rebuild the chart
+
+the generated assets ship in `src/ui/`. normal builds and offline viewing need no map downloads. to refresh a layer, run its command from the repository root after installing the development dependencies.
+
+| layer | source and output |
+| --- | --- |
+| world vectors | [natural earth 1:10 million geojson](https://github.com/nvkelso/natural-earth-vector/tree/master/geojson), [public domain](https://www.naturalearthdata.com/about/terms-of-use/). [atlas.mjs](../scripts/atlas.mjs) checks the eight source files by sha-256 and writes `world.atlas`. |
+| place labels | [natural earth populated places, v5.1.2](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_10m_populated_places_simple.geojson). [places.mjs](../scripts/places.mjs) verifies the file and writes 7,342 labels in priority order to `places.mjs`. |
+| pacific northwest relief | noaa national centers for environmental information (2022), [etopo 2022 15 arc-second global relief model](https://doi.org/10.25921/fd45-gt74). ice surface, 41–54° n, 133–111° w, accessed 2026-12-12 via [noaa oceanwatch erddap](https://oceanwatch.pifsc.noaa.gov/erddap/info/ETOPO_2022_v1_15s/index.html). [relief.mjs](../scripts/relief.mjs) checks the elevation grid and writes shaded terrain to `relief.png`. |
+| puget sound close-up | [map.cjs](../scripts/map.cjs) uses electron to render [the local illustration](../design/sound.js) to `puget.webp` and extract the labels into `cities.mjs`. |
+
+for the two natural earth commands, put the original geojson files in one directory. use the `ne_10m_` prefix and `.geojson` extension with the names in [the atlas source list](../scripts/atlas.mjs). save the populated places file alongside them. preserve the original bytes so the checksums match.
+
+~~~powershell
+$geo = 'C:\maps\geojson'
+node scripts/atlas.mjs $geo
+node scripts/places.mjs (Join-Path $geo 'ne_10m_populated_places_simple.geojson')
+node scripts/relief.mjs
+node scripts/map.cjs
+pnpm run build:app
+~~~
+
+the relief command downloads about 66 mb with `curl`. to use an existing cache instead, pass the directory containing the four `<row>.dods` strips as its argument. the chart is for radio monitoring only and is unsuitable for navigation.
 
 ## verify a change
 

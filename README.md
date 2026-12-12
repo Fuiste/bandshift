@@ -38,9 +38,15 @@ drag the logo or empty header space to move the window. double-click there to ma
 
 **1 · receiver** — am, wide and narrow fm, usb, lsb and cw. click the spectrum to tune, change the filter and squelch, hold peaks or freeze the display while reception continues. scrub up to 60 seconds of local audio history. **30s** saves up to the last 30 seconds of live audio. **rec** writes a 48 khz mono wav. use **ctrl+k** for raw i/q recording.
 
-**2 · flights** — decode 1090 mhz ads-b df17 reports locally. select an aircraft for altitude history, speed, course and climb rate. reports without a position can still appear in the list. use the wheel, trackpad or +/− buttons to zoom. toggle the range rings or set the map center from the plot. zoom follows the system’s reduced-motion setting. the offline puget sound illustration gives way to a range plot outside its coverage.
+**2 · flights** — decode 1090 mhz ads-b df17 reports locally. select an aircraft for altitude history, speed, course and climb rate. reports without a position can still appear in the list. the offline world chart opens at local zoom and keeps the illustrated puget sound close-up. click the coordinates to save a map center between 85° south and 85° north. use negative values for south and west.
 
 ![simulated aircraft and a selected track over the offline puget sound map](docs/screenshots/flights.png)
+
+click **200 nm** to fit a 200 nautical mile radius around the saved center with 5% clearance. click again to return to your previous zoom. actual reception range depends on your antenna, terrain and the aircraft’s altitude.
+
+![regional flight chart showing the 200 nautical mile radius around the saved map center](docs/screenshots/region.png)
+
+use the wheel, trackpad or +/− buttons to zoom. the range rings have their own toggle. zoom follows the system’s reduced-motion setting.
 
 the station runs one active receive chain per profile. opening a tab leaves the radio alone. starting local ads-b during fm playback offers a handoff, including the effect on recordings. **restore** recalls your listening settings. for flights alongside audio, set an independent sbs / basestation feed from a separate decoder. use trusted endpoints for both network inputs.
 
@@ -115,7 +121,7 @@ to accept that exact plan, run the following in the same shell. if another clien
 - recordings go in the profile’s `captures` folder. raw i/q uses **288 mb per minute**. each recording is capped at 8 gib for i/q or 2 gib for wav, subject to available space. keep each sigmf metadata file with its data. starting or ending raw capture reopens the receiver.
 - **device missing or busy** — check the x64 dll and usb setup, stop the other receiver app and rescan. after changing driver paths, shut down the station and relaunch from the updated environment.
 - **silent audio** — choose a listening mode, press play, check mute and move the squelch threshold lower. for hf check direct sampling support and the antenna. try demo to isolate the playback path.
-- **empty map** — verify the selected input, the antenna and your map center. an address alone cannot locate an aircraft. local fixes need compatible airborne position messages. use the simulation to explore the map without reception.
+- **empty map** — check the saved center and try **200 nm** to find aircraft outside the local view. verify the selected input and antenna. an address alone cannot locate an aircraft. local fixes need compatible airborne position messages. use the simulation to explore the map without reception.
 
 ## build from source
 
@@ -144,9 +150,9 @@ use `node dist/cli.cjs --help` for the development cli. `pnpm run package` build
 
 ### flight map performance
 
-the bundled offline map separates terrain from city labels, range rings, aircraft and trails. zoom and window changes reuse the same terrain and contact geometry. the city labels stay at a readable size. run `node scripts/map.cjs` only when regenerating the chart from [the map artwork](design/sound.js).
+the [chart worker](src/ui/atlas-worker.ts) draws the region around your center from bundled geography. the renderer reuses that image during zoom and draws city labels, range rings, aircraft and trails separately. normal builds include the chart data. `node scripts/map.cjs` regenerates the puget sound close-up from [the map artwork](design/sound.js). see [offline chart data](docs/architecture.md#offline-chart-data) to rebuild the world chart, place labels or shaded relief.
 
-`pnpm run bench:flights` runs an isolated 60 hz electron window with a synthetic feed. it measures animation-frame intervals during repeated zooms, window resizing and updates to 100 aircraft. it also checks marker alignment, focus, selection, wheel zoom and track expiry. the benchmark uses no radio or live station. offscreen timings measure renderer cadence and can differ from the frames presented on your display.
+`pnpm run bench:flights` runs an isolated 60 hz electron window with a synthetic feed. it measures animation-frame intervals during repeated local and regional zooms, window resizing and updates to 100 aircraft. it checks marker alignment at 200 nm, return to the previous zoom, focus, selection, wheel zoom and track expiry. the benchmark uses no radio or live station. offscreen timings measure renderer cadence and can differ from the frames presented on your display.
 
 ### verification
 
@@ -164,6 +170,8 @@ in a separate 0.2.0 replay at 2.4 million samples/s, all 288,000 pcm samples and
 
 ## credits
 
-original console artwork, icons and project plates. [map credits](design/sound.js) cover generalized usgs data. relief is illustrative. bundled font licenses cover [anton](design/fonts/anton-OFL.txt), [barlow](design/fonts/barlow-OFL.txt) and [source code pro](design/fonts/sourcecodepro-OFL.txt). the package includes electron and effect notices.
+original console artwork, icons and project plates. [map credits](design/sound.js) cover generalized usgs data in the puget sound illustration. the world chart uses [natural earth](https://www.naturalearthdata.com/about/terms-of-use/) vectors and place names. pacific northwest shading comes from [noaa etopo 2022](https://doi.org/10.25921/fd45-gt74). use the chart for radio monitoring only. it is unsuitable for navigation.
+
+bundled font licenses cover [anton](design/fonts/anton-OFL.txt), [barlow](design/fonts/barlow-OFL.txt) and [source code pro](design/fonts/sourcecodepro-OFL.txt). the package includes electron and effect notices.
 
 field references include the [coast guard channel table](https://navcen.uscg.gov/us-vhf-channel-information) and [pacific weather fax schedule](https://ocean.weather.gov/shtml/pacsch.php/1000). the example frequencies do not imply an active transmission.
