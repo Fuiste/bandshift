@@ -19,3 +19,11 @@ dialog input { cursor:text }
 dialog main p { overflow-wrap:anywhere }
 dialog .item span { min-width:0 }
 #notice { max-width:80%; overflow-wrap:anywhere }
+.contact[hidden] { display:none }
+.empty { color:var(--dim); line-height:1.4; font-size:17px }
+.profile .empty { padding:.7em 0; font-size:14px }
+.flight .jet { pointer-events:none; max-width:26% }
+.flight .ident h1 { font-size:clamp(31px,min(3.45vw,5.2vh),77px) }
+.hunter .list .item { grid-template-columns:26px 1fr 20% 22% }
+.hunter .bar button { font-size:clamp(10px,.8vw,14px) }
+@media (max-width:1130px) { .hunter .bar .stamp { display:none } }
