@@ -1,9 +1,9 @@
 import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import * as Runtime from 'effect/Runtime'
-import * as Schema from 'effect/Schema'
+
 import { StationClient } from '../client.ts'
-import { Command, type Mode, type Patch, type Plan } from '../domain.ts'
+import { decodeCommand, type Command, type Mode, type Patch, type Plan } from '../domain.ts'
 import { readBookmarks } from '../import.ts'
 
 export class Usage extends Data.TaggedError('Usage')<{ message: string }> {}
@@ -24,11 +24,10 @@ export class ReviewRequired extends Data.TaggedError('ReviewRequired')<{
   }
 }
 export const invalid = (message: string) => new Usage({ message })
-const validate = Schema.decodeUnknownEffect(Command, { onExcessProperty: 'error' })
 
 // Check even locally constructed commands before first contact with the station.
 export const request = Effect.fn('Cli.request')(function* <C extends Command>(command: C) {
-  yield* validate(command)
+  yield* decodeCommand(command)
   const client = yield* StationClient
   return yield* client.request(command)
 })

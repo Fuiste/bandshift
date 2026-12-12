@@ -82,7 +82,7 @@ export const ClientCommand = S.Union([
 ])
 export const Command = S.Union([ClientCommand, S.Struct({ op: S.Literal('shutdown') })])
 export type Command = typeof Command.Type
-export const parseCommand = S.decodeUnknownSync(Command, { onExcessProperty: 'error' })
+export const decodeCommand = S.decodeUnknownEffect(Command, { onExcessProperty: 'error' })
 export const Source = S.Struct({
   id: S.String,
   name: S.String,

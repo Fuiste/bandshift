@@ -9,14 +9,15 @@ import * as Layer from 'effect/Layer'
 import * as PubSub from 'effect/PubSub'
 import * as Queue from 'effect/Queue'
 import * as Ref from 'effect/Ref'
-import * as Schema from 'effect/Schema'
+
 import * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import {
   appendEntry,
-  Command,
+  decodeCommand,
+  type Command,
   plan,
   transition,
   type Config,
@@ -52,7 +53,6 @@ type Notice =
 type Active = { scope: Scope.Closeable; link: Link; raw: boolean; token: { epoch: number } }
 type Recording = { scope: Scope.Closeable; writer: Capture }
 
-const decode = Schema.decodeUnknownEffect(Command, { onExcessProperty: 'error' })
 const close = (scope: Scope.Closeable) => Scope.close(scope, Exit.void)
 const invalid = (message: string) => failure('command', message)
 const sameExceptHz = (a: Config, b: Config) =>
@@ -469,7 +469,7 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
     Effect.andThen(Effect.fail(invalid('Station closing')))
   )
   const submit = Effect.fn('Station.submit')(function* (input: unknown, key?: string) {
-    const command = yield* decode(input).pipe(Effect.mapError(fault('command')))
+    const command = yield* decodeCommand(input).pipe(Effect.mapError(fault('command')))
     const ack = yield* Deferred.make<Reply<Command>, Fault>()
     if ((yield* Deferred.isDone(shutdown)) || (yield* Deferred.isDone(terminated)))
       return yield* invalid('Station closing')

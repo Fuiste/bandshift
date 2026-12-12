@@ -5,11 +5,13 @@ import {
   admissible,
   fits,
   plan,
-  parseCommand,
+  decodeCommand,
   transition,
   evolve,
   rate
 } from '../src/domain.ts'
+import * as Effect from 'effect/Effect'
+import { decodeReplyEffect } from '../src/contract.ts'
 import type { State } from '../src/domain.ts'
 const state: State = {
   ...defaults,
@@ -83,12 +85,49 @@ test('active captures prevent implicit interruption', () => {
   assert.equal(plan(state, { hz: 2e9 }, 'n')._tag, 'Rejected')
   assert.equal(plan(state, { bw: 1000 }, 'n')._tag, 'Rejected')
 })
-test('strict wire boundary', () => {
-  assert.throws(() => parseCommand({ op: 'plan', config: { hz: 1.2 } }))
-  assert.throws(() => parseCommand({ op: 'apply', id: 'x', unsafe: true }))
-  assert.throws(() => parseCommand({ op: 'raw' }))
-  assert.deepEqual(parseCommand({ op: 'plan', config: { gain: null } }), {
-    op: 'plan',
-    config: { gain: null }
-  })
-})
+test('strict wire boundary', () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      for (const cmd of [
+        { op: 'plan', config: { hz: 1.2 } },
+        { op: 'apply', id: 'x', unsafe: true },
+        { op: 'raw' }
+      ]) {
+        assert.ok(yield* Effect.isFailure(decodeCommand(cmd)))
+      }
+      const auto = { op: 'plan', config: { gain: null } }
+      assert.deepEqual(yield* decodeCommand(auto), auto)
+    })
+  ))
+
+test('reply decoders validate event patches and nested telemetry for the requested operation', () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const snapshot = { ...state, feed: 'connected', sensors: [], vessels: [] }
+      const events = {
+        revision: 1,
+        next: 1,
+        hasMore: false,
+        gap: false,
+        events: [{ seq: 1, at: '2026-12-12T00:00:00Z', kind: 'bank', patch: { bank: state.bank } }]
+      }
+      const status = { op: 'status' } as const
+      const history = { op: 'events', after: 0 } as const
+      assert.deepEqual(yield* decodeReplyEffect(status, snapshot), snapshot)
+      assert.deepEqual(yield* decodeReplyEffect(history, events), events)
+      assert.ok(yield* Effect.isFailure(decodeReplyEffect(history, snapshot)))
+      assert.ok(
+        yield* Effect.isFailure(
+          decodeReplyEffect(status, { ...snapshot, flights: [{ hex: 17, seen: 0 }] })
+        )
+      )
+      assert.ok(
+        yield* Effect.isFailure(
+          decodeReplyEffect(history, {
+            ...events,
+            events: [{ ...events.events[0], patch: { config: { ...state.config, hz: 0 } } }]
+          })
+        )
+      )
+    })
+  ))
