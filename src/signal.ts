@@ -11,11 +11,19 @@ export type Vessel = Readonly<{
   heading?: number
   seen: number
 }>
+export type Sensor = Readonly<{
+  id: string
+  protocol: string
+  celsius: number
+  humidity?: number
+  seen: number
+}>
 export type Sample =
   | { type: 'audio'; pcm: Buffer }
   | { type: 'iq'; data: Buffer }
   | { type: 'spectrum'; bins: Buffer; peak: number }
   | ({ type: 'adsb' } & Omit<Flight, 'seen'>)
+  | ({ type: 'sensor' } & Omit<Sensor, 'seen'>)
   | ({ type: 'ais' } & Omit<Vessel, 'seen'>)
 export const decibels = (n: number) => n * (128 / 255) - 128
 type Candidate = { hz: number; snr: number }
