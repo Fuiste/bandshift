@@ -131,7 +131,7 @@ test(
         Effect.gen(function* () {
           const entered = yield* Deferred.make<void>()
           const slow = Layer.effectDiscard(
-            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.sleep(200)))
+            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.sleep(350)))
           )
           yield* listen(ep, station.pipe(Layer.provide(slow))).pipe(Effect.forkScoped)
           yield* Deferred.await(entered)

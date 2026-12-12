@@ -86,6 +86,13 @@ const missing = (error: unknown) =>
 
 class Starting extends Data.TaggedError('Starting') {}
 
+// Local starts usually finish in the first quarter second. Poll more
+// gently while a slower driver enumerates devices.
+const startup = Schedule.forever.pipe(
+  Schedule.addDelay(({ elapsed }) => Effect.succeed(elapsed < 250 ? 20 : 80)),
+  Schedule.upTo({ duration: '8 seconds' })
+)
+
 const makeClient = (key: string, start: Effect.Effect<void, ClientError>) =>
   Effect.gen(function* () {
     const http = (yield* HttpClient.HttpClient).pipe(
@@ -106,7 +113,7 @@ const makeClient = (key: string, start: Effect.Effect<void, ClientError>) =>
     const gate = yield* Semaphore.make(1)
     const unavailable = (error: unknown) => error instanceof Starting || missing(error)
     const wait = ready.pipe(
-      Effect.retry({ schedule: Schedule.spaced(80), while: unavailable, times: 100 }),
+      Effect.retry({ schedule: startup, while: unavailable }),
       Effect.catchIf(unavailable, () =>
         Effect.fail(
           failure('Station start failed. Run bandshift serve in a terminal to inspect startup.')
