@@ -1,4 +1,4 @@
-import { pages, modes, jobs, source, pageFor, fmt, mhz, selected, pad, hzUnit, display, span, clamp } from './model.mjs'
+import { pages, modes, jobs, source, modelName, pageFor, fmt, mhz, selected, pad, hzUnit, display, span, clamp } from './model.mjs'
 
 export const esc = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 export const btn = (a, v, body, title = '', css = '', disabled = false) =>
@@ -47,7 +47,7 @@ function side(s) {
   const path = r.direct ? 'Direct Q' : d?.id === 'file' ? 'Replay' : 'Tuner'
   const auto = btn('auto','', r.gain === null ? 'Auto' : 'Manual', 'Toggle automatic gain', 'gain-mode', !gainSupported)
   const device = `${mast()}<small>${dot} Source ${pad(s.sources.indexOf(d)+1)} &nbsp; / &nbsp; ${esc(d?.type ?? 'Missing')}</small>
-    <strong><b>${esc(d?.name ?? 'Unavailable')}</b> ${icon('down',18)}</strong><span>${esc(d?.model ?? 'Choose a receiver')}</span>`
+    <strong><b>${esc(d?.name ?? 'Unavailable')}</b> ${icon('down',18)}</strong><span>${esc(modelName(d))}</span>`
   return `<aside class="setup">
     ${btn('dialog','sources',device,'Change input source','device')}
     <section class="front">

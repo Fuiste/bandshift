@@ -12,6 +12,7 @@ export const comma = n => Number.isFinite(n) ? n.toLocaleString('en-US') : '—'
 export const display = n => Number.isFinite(n) ? +n.toFixed(1) : '—'
 export const selected = s => s.bank.find(p => p.hz === s.config.hz && p.mode === s.config.mode)
 export const source = s => s.sources.find(p => p.id === s.config.source)
+export const modelName = d => d?.id==='soapy' ? 'Configured device' : d?.model ?? 'Choose a receiver'
 export const span = (s, view) => (source(s)?.rate ?? 0) / 2 ** view.zoom
 export const spectrumKey = s => JSON.stringify([s.running, s.config.source, s.config.hz, s.config.job, s.config.mode, s.config.bw, s.config.direct,s.config.gain,s.recording?.kind==='iq'])
 export const listening = (hz, mode) => ({ hz, mode, job: 'listen' })

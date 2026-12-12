@@ -1,4 +1,4 @@
-import { pages, modes, jobs, source, mhz, selected } from './model.mjs'
+import { pages, modes, jobs, source, modelName, mhz, selected } from './model.mjs'
 import { btn, esc } from './receiver.mjs'
 
 const actions = body => '<div class="actions">'+btn('close','','Cancel','','subtle')+body+'</div>'
@@ -6,7 +6,7 @@ const submit = label => actions('<button class="primary" type="submit">'+label+'
 const modal = (title, body) => `<div class="section"><h2>${title}</h2>${btn('close','',icon('close',18),'Close')}</div>${body}`
 const form = (id, body, label) => '<main><form id="'+id+'">'+body+submit(label)+'</form></main>'
 const frequency = (hz,name='freq') => `<label><small>Frequency / MHz</small><input name="${name}" type="number" min=".000001" max="4200" required step=".000001" value="${mhz(hz)}" autofocus></label>`
-const text = (label,name,value,max) => `<label><small>${label}</small><input name="${name}" maxlength="${max}" value="${esc(value)}"></label>`
+const text = (label,name,value,max,placeholder='') => `<label><small>${label}</small><input name="${name}" maxlength="${max}" value="${esc(value)}" placeholder="${esc(placeholder)}"></label>`
 
 function importDialog(preview) {
   const reasons=new Map()
@@ -31,6 +31,7 @@ function importDialog(preview) {
 }
 export function popup(s, dialog) {
   const r=s.config,d=source(s)
+  const rawSource=r.source!=='demo' && r.source!=='file'
   switch (dialog.kind) {
     case 'import': return importDialog(dialog.preview)
     case 'handoff': {
@@ -46,7 +47,7 @@ export function popup(s, dialog) {
     case 'iq':return modal('Record raw I/Q',`<main><h3>${mhz(r.hz)} MHz</h3><p>Raw samples use about 288 MB per minute at 2.4 MS/s. The station continues recording when this window closes.</p>
       ${actions(btn('record','iq','Start I/Q recording','','primary'))}</main>`)
     case 'sources':return modal('Station / input sources',
-      s.sources.map(src=>btn('source',src.id,`<span><strong>${esc(src.name)} · ${esc(src.model)}</strong>
+      s.sources.map(src=>btn('source',src.id,`<span><strong>${esc(src.name)} · ${esc(modelName(src))}</strong>
         <small>${esc(src.type)} / ${esc(src.driver)} / ${src.rate/1e6} MS/s${src.available?'':' · unavailable'}</small></span>`+icon(src.id===r.source?'check':'right'),
         src.name,'item '+(src.id===r.source?'selected':''),!src.available||src.id===r.source&&s.running)).join('')+
       (r.source.startsWith('rtl:')?btn('direct','','Direct Q sampling <kbd>'+(r.direct?'On':'Off')+'</kbd>','','item',r.hz<24000000||r.hz>28800000):'')+
@@ -54,7 +55,7 @@ export function popup(s, dialog) {
       `<main><small>${esc(s.error??(s.running?'Active · '+jobs[r.job]:'Selecting an input starts the receiver'))}</small>
         <div class="actions">${btn('rescan','',icon('restore',15)+' Rescan','','outlined')}${btn('power','',s.running?'Stop receiver':'Start receiver','','primary')}</div></main>`)
     case 'inputs':return modal('Input settings',form('inputs',
-      text('Independent SBS flight feed · blank to disable','sbs',s.inputs.sbs??'',255).replace('name="sbs"','name="sbs" placeholder="127.0.0.1:30003"')+
+      text('Independent SBS flight feed · blank to disable','sbs',s.inputs.sbs??'',255,'127.0.0.1:30003')+
       text('rtl_tcp · host:port','tcp',s.inputs.tcp,255)+text('SoapySDR · device arguments','soapy',s.inputs.soapy,512)+
       `<div class="chooser">${text('Raw I/Q · UC8, 2.4 MS/s','file',s.inputs.file,2048)}${btn('browse','','Browse','','outlined')}</div>`+
       frequency(s.inputs.fileHz,'fileHz'),'Save inputs'))
@@ -65,7 +66,7 @@ export function popup(s, dialog) {
       <div class="actions">${btn('close','','Close playback','','primary')}</div></main>`)
     case 'replay':return modal('Replay I/Q recording',`<main>
       <small>${esc(dialog.entry.time)} UTC · ${esc(dialog.entry.mode)}</small><h3>${esc(dialog.entry.name)}</h3>
-      <p>${dialog.stopFile?'This stops the current file and finishes any recording. ':''}Set this capture as the station’s file input and loop it at the original sample rate. Input settings are saved even if you cancel the subsequent handoff.</p>
+      <p>${dialog.stopFile?'This stops the current file and finishes any recording. ':''}Set this capture as the station’s file input and play it once at the original sample rate. Input settings are saved even if you cancel the subsequent handoff.</p>
       ${actions(btn('applyReplay','',icon('play',16,true)+(dialog.stopFile?' Stop and replay':' Use recording'),'','primary'))}</main>`)
     case 'note':return modal('Add listening note',form('note',
       `<p>${mhz(r.hz)} MHz · ${r.mode}</p>
@@ -85,10 +86,10 @@ export function popup(s, dialog) {
       btn('dialog','note','Add listening note <kbd>L</kbd>','','item',r.job!=='listen')+
       btn('import','','Import SDR++ bookmarks '+icon('right',16),'','item')+
       btn('dialog','center','Set map center '+icon('right',16),'','item')+
-      (s.recording?btn('record','', 'Stop '+s.recording.kind+' recording','','item'):btn('dialog','iq','Record raw I/Q',r.source==='demo'?'Raw I/Q requires a radio or file input':'','item',!s.running || r.source==='demo'))+
+      (s.recording?btn('record','', 'Stop '+s.recording.kind+' recording','','item'):btn('dialog','iq','Record raw I/Q',rawSource?'':'Raw I/Q recording requires a live radio','item',!s.running || !rawSource))+
       btn('dialog','shortcuts','Keyboard shortcuts <kbd>?</kbd>','','item'))
     case 'shortcuts':return modal('Keyboard shortcuts',[
-      ['Change workspace','1 – 5'],['Command menu','Ctrl K'],['Tune frequency','F'],['Tune one step','← →'],['Pause audio','Space'],['Mute','M'],['Freeze display','P'],['Toggle recording','R'],['Close or unexpand','Esc']
+      ['Change workspace','1 – 5'],['Command menu','Ctrl K'],['Tune frequency','F'],['Tune one step','← →'],['Pause audio','Space'],['Mute','M'],['Freeze display','P'],['Toggle recording','R'],['Add listening note','L'],['Close or unexpand','Esc']
     ].map(([label,key])=>`<div class="item">${label} <kbd>${key}</kbd></div>`).join(''))
     case 'memory': case 'tune': {
       const memory=dialog.kind==='memory'
