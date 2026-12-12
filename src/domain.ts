@@ -63,7 +63,11 @@ export const Command = S.Union([
   S.Struct({ op: S.Literal('apply'), id: label, revision: S.optional(S.Int) }),
   S.Struct({ op: S.Literal('record'), kind: S.Literals(['audio', 'iq', 'stop']) }),
   S.Struct({ op: S.Literal('pin'), name: label, hz, mode, detail: S.String.check(S.isMaxLength(512)) }),
-  S.Struct({ op: S.Literal('bank'), bank: S.Array(memory).check(S.isMaxLength(512)) }),
+  S.Struct({
+    op: S.Literal('bank'),
+    revision: S.optional(S.Int),
+    bank: S.Array(memory).check(S.isMaxLength(512))
+  }),
   S.Struct({ op: S.Literal('center'), lat: S.Finite, lon: S.Finite }),
   S.Struct({
     op: S.Literal('inputs'),

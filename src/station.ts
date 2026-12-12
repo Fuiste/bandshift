@@ -301,6 +301,8 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
         if (Math.abs(cmd.lat) > 85 || Math.abs(cmd.lon) > 180) throw Error('Invalid map center')
         return commit({ center: { lat: cmd.lat, lon: cmd.lon } })
       case 'bank':
+        if (cmd.revision !== undefined && cmd.revision !== store.revision)
+          throw Error('Stale memory set. Preview again.')
         return commit({ bank: cmd.bank })
       case 'pin': {
         const { op, ...data } = cmd
