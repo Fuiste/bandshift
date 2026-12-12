@@ -7,9 +7,14 @@ directories:
 asar: true
 npmRebuild: false
 files:
-  - dist/**
-  - "!dist/bin/**"
+  - dist/*.cjs
+  - dist/licenses.txt
+  - dist/design/**
   - "!dist/design/sound.js"
+  - dist/ui/main.mjs
+  - dist/ui/index.html
+  - dist/ui/ui.css
+  - dist/ui/puget.webp
   - "!node_modules/**"
   - "!**/*.map"
 extraResources:
