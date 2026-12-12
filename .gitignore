@@ -1,0 +1,16 @@
+node_modules/
+dist/
+release/
+.build/
+*.log
+*.wav
+*.cu8
+*.iq
+*.sqlite*
+*.sigmf-data
+*.sigmf-meta
+.env*
+.cache/
+*.local
+.pnpm-store/
+

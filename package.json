@@ -1,0 +1,35 @@
+{
+  "name": "bandshift",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Radio workstation for spectrum analysis, listening and flight tracking",
+  "author": "Fuiste",
+  "repository": "https://github.com/Fuiste/bandshift",
+  "main": "dist/main.cjs",
+  "type": "module",
+  "packageManager": "pnpm@12.17.0",
+  "engines": {
+    "node": ">=24.16"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build:app": "node scripts/build.mjs",
+    "build:native": "node scripts/native.mjs",
+    "build": "pnpm run check && pnpm run build:native && pnpm run build:app",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts",
+    "start": "electron .",
+    "cli": "node dist/cli.cjs",
+    "package": "pnpm run build && electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "effect": "4.1.7"
+  },
+  "devDependencies": {
+    "@types/node": "25.9.9",
+    "electron": "45.4.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3"
+  }
+}
