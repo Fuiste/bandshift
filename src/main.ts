@@ -1,4 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, session } from 'electron'
+import { open } from 'node:fs/promises'
+import { wavHeader } from './store.ts'
 import { statSync, readFileSync } from 'node:fs'
 import { previewBookmarks } from './import.ts'
 import { join, resolve, sep } from 'node:path'
@@ -73,11 +75,25 @@ ipcMain.handle('station:request', async (e, command: unknown) => {
       })
       return result.filePaths[0] ?? ''
     }
-    if (command.op === 'reveal' && 'id' in command) {
+    if (['reveal', 'preview'].includes(String(command.op)) && 'id' in command) {
       const state = (await request(profile, { op: 'status' })) as Snapshot
       const file = state.journal.find((item) => item.id === command.id)?.file
       if (!file || !resolve(file).startsWith(captureFolder(endpoint(profile).dir) + sep))
         throw Error('Recording unavailable')
+      if (command.op === 'preview') {
+        if (!file.endsWith('.wav')) throw Error('Only WAV audio can be previewed')
+        const fd = await open(file, 'r')
+        try {
+          const output = Buffer.alloc(44 + 60 * 96000)
+          const { bytesRead } = await fd.read(output)
+          if (bytesRead <= 44 || output.toString('ascii', 0, 4) !== 'RIFF')
+            throw Error('Invalid WAV recording')
+          wavHeader(bytesRead - 44).copy(output)
+          return output.buffer.slice(0, bytesRead)
+        } finally {
+          await fd.close()
+        }
+      }
       shell.showItemInFolder(file)
       return
     }
@@ -110,7 +126,7 @@ const openWindow = async () => {
   win.setMenu(null)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
-  if (process.env.BANDSHIFT_HEADLESS!=='1') win.once('ready-to-show', () => win?.show())
+  if (process.env.BANDSHIFT_HEADLESS !== '1') win.once('ready-to-show', () => win?.show())
   win.on('closed', () => {
     unsubscribe?.()
     unsubscribe = undefined
