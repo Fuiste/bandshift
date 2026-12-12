@@ -1,15 +1,26 @@
 import { cities } from './cities.mjs'
 import { orange, frameCanvas } from './spectrum.mjs'
 
+// Project once into local nautical miles. Pan, scale and viewport placement
+// apply the same affine transform to the chart, aircraft and five-minute trails.
+export function coordinates(center) {
+  const east = 60 * Math.max(0.01, Math.cos((center.lat * Math.PI) / 180))
+  const offset = (lat, lon) => [
+    (((lon - center.lon + 540) % 360) - 180) * east,
+    (center.lat - lat) * 60
+  ]
+  return { east, offset }
+}
 export function project(center, zoom, w, h) {
-  const factor = Math.max(0.01, Math.cos((center.lat * Math.PI) / 180))
+  const { east, offset } = coordinates(center)
   const nm = (w * zoom) / (1.48 * 0.674 * 60)
   return {
     nm,
-    point: (lat, lon) => [
-      w / 2 + (((lon - center.lon + 540) % 360) - 180) * 60 * nm * factor,
-      h / 2 - (lat - center.lat) * 60 * nm
-    ]
+    chartWidth: 1.48 * nm * east,
+    point: (lat, lon) => {
+      const [x, y] = offset(lat, lon)
+      return [w / 2 + x * nm, h / 2 + y * nm]
+    }
   }
 }
 
@@ -119,24 +130,71 @@ function instruments(c, w, h, { point, nm }, zoom, rings) {
     }
 }
 
+function trafficLayer(el, s, tracks) {
+  const { offset } = coordinates(s.center)
+  const flights = new Map(s.flights.map((f) => [f.hex, f]))
+  const contacts = []
+  for (const button of el.parentNode.querySelectorAll('.contact')) {
+    const f = flights.get(button.dataset.v)
+    if (!f || !Number.isFinite(f.lat) || !Number.isFinite(f.lon)) {
+      button.hidden = true
+      continue
+    }
+    const [x, y] = offset(f.lat, f.lon)
+    const trail = tracks.get(f.hex)
+    const path = trail.length > 1 ? new Path2D() : null
+    if (path) {
+      let last = -Infinity
+      for (const p of trail) {
+        if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue
+        const [u, v] = offset(p.lat, p.lon)
+        if (p.seen - last > 12000) path.moveTo(u, v)
+        else path.lineTo(u, v)
+        last = p.seen
+      }
+    }
+    contacts.push({ button, x, y, path, hex: f.hex })
+  }
+  return { flights: s.flights, center: s.center, contacts }
+}
+function drawTraffic(c, w, h, nm, contacts, selected) {
+  c.save()
+  c.translate(w / 2, h / 2)
+  c.scale(nm, nm)
+  c.lineWidth = 1.5 / nm
+  for (const { button, x, y, path, hex } of contacts) {
+    const px = w / 2 + x * nm,
+      py = h / 2 + y * nm
+    const hidden = px < 0 || px > w || py < 0 || py > h
+    if (button.hidden !== hidden) button.hidden = hidden
+    if (!hidden) {
+      button.style.transform = `translate3d(${px - 17}px,${py - 17}px,0)`
+      button.classList.toggle('west', px > w - 110)
+    }
+    if (path) {
+      c.strokeStyle = hex === selected ? orange : '#eeeade88'
+      c.stroke(path)
+    }
+  }
+  c.restore()
+}
+
 // Keep the offline terrain in one composited layer. Only the station overlay
 // needs a new raster when the viewport or a track changes.
 export function flightMap() {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  let mounted, camera, labels
+  const layers = new WeakMap()
+  let labels
   return (el, s, v, tracks, time) => {
-    if (mounted !== el) {
-      mounted = el
-      camera = undefined
-    }
-    camera = advanceZoom(camera, v.mapZoom, time, reduced.matches)
+    const last = layers.get(el)
+    const camera = advanceZoom(last?.camera, v.mapZoom, time, reduced.matches)
     const zoom = camera.value
     const [c, w, h] = frameCanvas(el)
     if (!w || !h) return false
     const projection = project(s.center, zoom, w, h)
     const { point, nm } = projection
     const [x, y] = point(47.57, -122.38)
-    const width = 1.48 * 60 * nm * Math.max(0.01, Math.cos((s.center.lat * Math.PI) / 180))
+    const width = projection.chartWidth
     const height = w * zoom * 1.4
     const image = el.previousElementSibling
     const outside = x + width / 2 < 0 || x - width / 2 > w || y + height / 2 < 0 || y - height / 2 > h
@@ -152,34 +210,12 @@ export function flightMap() {
       drawCities(c, labels, point, w, h)
     }
     instruments(c, w, h, projection, zoom, v.rings)
-    const visible = new Map(s.flights.map((f) => [f.hex, f]))
-    for (const button of el.parentNode.querySelectorAll('.contact')) {
-      const f = visible.get(button.dataset.v)
-      if (!f) {
-        button.hidden = true
-        continue
-      }
-      const [px, py] = point(f.lat, f.lon)
-      const hidden = px < 0 || px > w || py < 0 || py > h
-      if (button.hidden !== hidden) button.hidden = hidden
-      if (!hidden) {
-        button.style.transform = `translate3d(${px - 17}px,${py - 17}px,0)`
-        button.classList.toggle('west', px > w - 110)
-      }
-      const trail = tracks.get(f.hex)
-      if (trail.length < 2) continue
-      c.beginPath()
-      let last = -Infinity
-      for (const p of trail) {
-        if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue
-        if (p.seen - last > 12000) c.moveTo(...point(p.lat, p.lon))
-        else c.lineTo(...point(p.lat, p.lon))
-        last = p.seen
-      }
-      c.lineWidth = 1.5
-      c.strokeStyle = button.classList.contains('tracked') ? orange : '#eeeade88'
-      c.stroke()
-    }
+    const traffic =
+      last?.traffic.flights === s.flights && last.traffic.center === s.center
+        ? last.traffic
+        : trafficLayer(el, s, tracks)
+    layers.set(el, { camera, traffic })
+    drawTraffic(c, w, h, nm, traffic.contacts, v.flight ?? s.flights[0]?.hex)
     return zoom !== v.mapZoom
   }
 }
