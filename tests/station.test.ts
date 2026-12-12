@@ -25,10 +25,15 @@ const create = (open: Drivers['open'], scan: Drivers['scan'] = () => Effect.succ
 }
 test('a sole RTL input is selected idle and raw capture stops the raw stream on close', async (t) => {
   const requested: boolean[] = []
+  const first = Buffer.alloc(131072, Buffer.from([17, 221]))
   const s = create(
-    (_exe, config, _input, _device, iq) =>
+    (_exe, config, _input, _device, iq, deliver) =>
       Effect.sync(() => {
         requested.push(iq)
+        // Opening a driver waits for the first spectrum. An entire I/Q
+        // block can arrive before the recording's writer exists.
+        if (iq) deliver({ type: 'iq', data: first })
+        deliver({ type: 'spectrum', bins: Buffer.alloc(2048), peak: -128 })
         return {
           config,
           name: 'test',
@@ -44,7 +49,9 @@ test('a sole RTL input is selected idle and raw capture stops the raw stream on 
   const p = (await s.request({ op: 'plan', config: {} })) as Plan
   await s.request({ op: 'apply', id: p.id })
   await s.request({ op: 'record', kind: 'iq' })
-  await s.request({ op: 'record', kind: 'stop' })
+  assert.equal(((await s.request({ op: 'status' })) as Snapshot).frames, 1)
+  const saved = (await s.request({ op: 'record', kind: 'stop' })) as Snapshot
+  assert.deepEqual(readFileSync(saved.journal[0]!.file!), first)
   assert.deepEqual(requested, [false, true, false])
 })
 test('plans race on a revision, duplicate commands never retune and finalizers release once', async (t) => {
