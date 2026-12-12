@@ -116,7 +116,7 @@ export const defaultConfig: Config = {
   job: 'listen',
   bw: 150000,
   step: 100000,
-  gain: 32,
+  gain: 14.4,
   squelch: -110,
   direct: false
 }
@@ -247,7 +247,16 @@ export function plan(s: State, p: Patch, id: string): Decision {
     job: task,
     bw: bandwidth,
     direct,
-    gain: p.gain !== undefined ? p.gain : task === 'adsb' ? 49.6 : c.gain,
+    gain:
+      p.gain !== undefined
+        ? p.gain
+        : task === 'adsb' && c.job !== 'adsb'
+          ? 49.6
+          : c.job === 'adsb' && task !== 'adsb'
+            ? s.previous
+              ? s.previous.gain
+              : 14.4
+            : c.gain,
     step:
       p.step ??
       (m === c.mode ? c.step : m === 'WFM' ? 100000 : m === 'NFM' ? 12500 : m === 'AM' ? 5000 : 100)
