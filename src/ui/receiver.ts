@@ -61,8 +61,10 @@ function selectBox(field: 'step' | 'bw', label: string, values: number[], curren
     ${choices.map((hz) => `<option value="${hz}" ${hz === current ? 'selected' : ''}>${hzUnit(hz)}</option>`).join('')}
     </select>${icon('down', 15)}</div></label>`
 }
-export function header(view: View) {
-  return `<header><div class="brand">${mark}Bandshift</div>
+export function header(view?: View) {
+  const brand = `<div class="brand">${mark}Bandshift</div>`
+  if (!view) return `<header>${brand}</header>`
+  return `<header>${brand}
     <nav>${pages.map((page, i) => btn('page', i, icon(['scope', 'plane', 'hunt', 'lab', 'log'][i]!, 20) + page, page, i === view.page ? 'current' : '')).join('')}</nav>
     <div class="tools">${btn('dialog', 'command', icon('keys', 17) + '<span>Commands</span> <kbd>Ctrl K</kbd>', 'Command menu', 'cmd')}
     <div class="utc"><time></time> UTC</div>

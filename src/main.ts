@@ -61,6 +61,11 @@ const openWindow = Effect.acquireRelease(
       minWidth: 990,
       minHeight: 715,
       backgroundColor: '#141b22',
+      titleBarStyle: process.platform === 'win32' ? 'hidden' : 'default',
+      titleBarOverlay:
+        process.platform === 'win32'
+          ? { color: '#171e24', symbolColor: '#edeade', height: 58 }
+          : undefined,
       autoHideMenuBar: true,
       show: false,
       webPreferences: {

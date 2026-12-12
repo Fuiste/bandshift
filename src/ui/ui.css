@@ -1,3 +1,51 @@
+#console > .idle {
+  grid-row: 2 / -1;
+}
+:root[data-native-caption] {
+  --head: calc(env(titlebar-area-height, 58px) + 1px);
+  #console > header {
+    app-region: drag;
+    user-select: none;
+    container-type: inline-size;
+    /* The OS reports the usable title area in CSS pixels, including display scaling. */
+    padding-inline-start: max(var(--pad), env(titlebar-area-x, 0px));
+    padding-inline-end: calc(
+      var(--pad) + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)
+    );
+    gap: clamp(18px, 2.5vw, 64px);
+  }
+  header button {
+    app-region: no-drag;
+  }
+  header .tools {
+    border-inline-end: 1px solid var(--line);
+    padding-inline-end: var(--pad);
+    margin-inline-end: calc(-1 * var(--pad));
+  }
+  header .settings {
+    width: 32px;
+    height: 34px;
+  }
+  @container (max-width: 1150px) {
+    header .cmd span {
+      display: none;
+    }
+  }
+  @container (max-width: 1050px) {
+    header nav {
+      gap: 17px;
+    }
+    header nav button {
+      font-size: 14px;
+      gap: 6px;
+    }
+  }
+  @container (max-width: 960px) {
+    header .cmd kbd {
+      display: none;
+    }
+  }
+}
 .power {
   color: var(--active);
   font-weight: bold;

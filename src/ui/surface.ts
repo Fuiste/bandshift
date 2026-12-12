@@ -13,12 +13,24 @@ import { mergeMemories } from './memories.ts'
 import { popup } from './dialogs.ts'
 
 const find = <T extends HTMLElement = HTMLElement>(q: string) => document.querySelector<T>(q)
+
+// Electron exposes the overlay geometry even when the display-mode query is false.
+function nativeCaption(signal: AbortSignal) {
+  const overlay = 'windowControlsOverlay' in navigator && navigator.windowControlsOverlay
+  if (!(overlay instanceof EventTarget) || !('visible' in overlay)) return
+  const sync = () =>
+    document.documentElement.toggleAttribute('data-native-caption', overlay.visible === true)
+  sync()
+  overlay.addEventListener('geometrychange', sync, { signal })
+}
+
 export const mount: Mount = (read, dispatch, timers) => {
   const app = find('#console')!,
     dialog = find<HTMLDialogElement>('dialog')!,
     notice = find('#notice')!
   const controller = new AbortController(),
     { signal } = controller
+  nativeCaption(signal)
   const desk = fieldDesk(timers.afterDownload),
     scope = spectrum(),
     mapChart = flightMap(),
@@ -118,6 +130,7 @@ export const mount: Mount = (read, dispatch, timers) => {
     if (!state) {
       if (offline)
         app.innerHTML =
+          header() +
           '<main class="idle"><section><small>Station offline</small><h1>Bandshift</h1><p>' +
           esc(offline) +
           '</p>' +
