@@ -85,9 +85,73 @@ void messages() {
         check(readFrame(bad).empty(), "reject corrupted payload or checksum");
     }
 }
+
+// Independent continuous-phase fixture. Gaussian-filter each NRZI pulse
+// (BT=0.4) before applying the 2.4 kHz deviation and carrier error.
+std::vector<bandshift::IQ> modulate(const Bytes& bytes, double offset, int delay) {
+    constexpr int samples = 250;
+    const auto symbols = levels(bytes);
+    std::vector<bandshift::IQ> signal(delay);
+    const double scale = 2 * bandshift::pi * 0.4 / std::sqrt(2 * std::log(2.0));
+    double angle = 0;
+    for (int i = 0; i < int(symbols.size()); ++i) {
+        for (int n = 0; n < samples; ++n) {
+            double mod = 0;
+            for (int j = (std::max)(0, i - 2); j <= i + 2 && j < int(symbols.size()); ++j) {
+                const double t = i - j + double(n) / samples;
+                const double pulse = (std::erf(t * scale) - std::erf((t - 1) * scale)) / 2;
+                mod += symbols[j] ? pulse : -pulse;
+            }
+            angle += 2 * bandshift::pi * (offset + 2400 * mod) / 2400000;
+            signal.push_back({float(std::cos(angle)), float(std::sin(angle))});
+        }
+    }
+    return signal;
+}
+
+Bytes mix(const Bytes& aFrame, int center) {
+    const auto a = modulate(aFrame, 161975000 - center + 700, 4201);
+    const auto b = modulate(ship, 162025000 - center - 1100, 7113);
+    unsigned seed = 74;
+    auto adc = [&](float x) {
+        seed = 1664525u * seed + 1013904223u;
+        return Byte(128 + std::lround(x) + int(seed >> 27) - 16);
+    };
+    Bytes bytes;
+    for (std::size_t i = 0; i < (std::max)(a.size(), b.size()) + 3000; ++i) {
+        bandshift::IQ x{};
+        if (i < a.size()) x = x + a[i] * 11;
+        if (i < b.size()) x = x + b[i] * 67;
+        bytes.push_back(adc(x.i));
+        bytes.push_back(adc(x.q));
+    }
+    return bytes;
+}
+
+void samples() {
+    for (int center : {161975000, 162000000, 162025000, 161900035}) {
+        const auto iq = mix(position, center);
+        bandshift::AisDecoder decoder(2400000, center);
+        std::vector<std::string> reports;
+        constexpr std::size_t chunk = 973;
+        for (std::size_t i = 0; i < iq.size(); i += chunk)
+            decoder.push(iq.data() + i, (std::min)(chunk, iq.size() - i),
+                         [&](const std::string& json) { reports.push_back(json); });
+        check(reports.size() == 2 && reports[0] == readFrame(position) &&
+              reports[1] == readFrame(ship), "simultaneous noisy, offset GMSK channels");
+    }
+    auto bad = position;
+    bad.back() ^= 5;
+    auto iq = mix(bad, 162000000);
+    bandshift::AisDecoder decoder(2400000, 162000000);
+    std::vector<std::string> reports;
+    decoder.push(iq.data(), iq.size(), [&](const std::string& json) { reports.push_back(json); });
+    check(reports.size() == 1 && reports[0] == readFrame(ship), "corrupt channel A, valid channel B");
+}
 } // namespace
 
 int main() {
     messages();
+    samples();
     std::cout << "AIS decoder tests passed\n";
 }

@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cmath>
-#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <iomanip>
@@ -10,6 +9,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include "dsp.hpp"
 
 // ITU-R M.1371, Annexes 2 and 8. Field offsets use zero-based numbering.
 // https://gpsd.gitlab.io/gpsd/AIVDM.html
@@ -150,4 +150,79 @@ public:
     }
 };
 
+class Channel {
+    static constexpr unsigned baud = 9600;
+    static constexpr unsigned phases = 10;
+    static constexpr unsigned intermediate = baud * phases;
+    static constexpr int decimation = sampleRate / intermediate;
+    static_assert(sampleRate % intermediate == 0);
+
+    Oscillator mixer;
+    Lowpass antiAlias{121, 30000, sampleRate};
+    Lowpass channel{41, 7500, intermediate};
+    IQ previous{};
+    int samples = 0;
+    unsigned phase = 0;
+    std::array<float, phases> frequency{};
+    double sum = 0;
+    std::array<std::array<Framer, 3>, phases> slicers{};
+    int holdoff = 0;
+
+public:
+    explicit Channel(double offset) : mixer(-offset, sampleRate) {}
+
+    template<class Emit>
+    void push(IQ sample, Emit& emit) {
+        antiAlias.push(mixer(sample));
+        if (++samples < decimation) return;
+        samples = 0;
+        channel.push(antiAlias.value());
+        const IQ x = channel.value();
+        const IQ delta = x * IQ{previous.i, -previous.q};
+        previous = x;
+
+        // GMSK discriminator, integrated for exactly one symbol. Its sum
+        // is the mean frequency in Hz for the current timing hypothesis.
+        const float hz = std::atan2(delta.q, delta.i) * float(baud / (2 * pi));
+        sum += double(hz) - frequency[phase];
+        frequency[phase] = hz;
+        if (holdoff) --holdoff;
+        for (int i = 0; i < 3; ++i) {
+            // Test residual frequency errors around the nominal carrier.
+            auto report = slicers[phase][i].symbol(sum > (i - 1) * 1200);
+            if (report && !holdoff) {
+                emit(json(*report));
+                holdoff = 2 * phases; // same packet at neighboring phases
+            }
+        }
+        phase = (phase + 1) % phases;
+    }
+};
 } // namespace bandshift::ais
+
+namespace bandshift {
+class AisDecoder {
+    ais::Channel a, b;
+    int pending = -1;
+
+public:
+    AisDecoder(unsigned rate, double centerHz) : a(161975000 - centerHz), b(162025000 - centerHz) {
+        if (rate != sampleRate) throw std::invalid_argument("AIS requires a 2.4 MS/s input");
+    }
+
+    template<class Emit>
+    void push(const std::uint8_t* bytes, std::size_t count, Emit&& emit) {
+        while (count) {
+            if (pending < 0) {
+                pending = *bytes++;
+                if (!--count) break;
+            }
+            const IQ x{pending - 127.5f, *bytes++ - 127.5f};
+            pending = -1;
+            --count;
+            a.push(x, emit);
+            b.push(x, emit);
+        }
+    }
+};
+} // namespace bandshift
