@@ -52,7 +52,7 @@ const tenth = (x: number) => Math.round(x / 100) / 10
 export function detect(previous: readonly Burst[], current: readonly Candidate[], at: number): Burst[] {
   const next = previous.filter((b) => at - b.at < 90000)
   for (const { hz, snr } of current) {
-    const idx = next.findIndex((b) => Math.abs(hz - b.hz) < 6000)
+    const idx = next.findIndex((b) => Math.abs(hz - b.hz) < 10000)
     const before = next[idx]
     if (before && at - (before.at + before.width * 1000) < 240) {
       next[idx] = {
@@ -60,7 +60,14 @@ export function detect(previous: readonly Burst[], current: readonly Candidate[]
         snr: Math.max(snr, before.snr),
         width: Math.max(0.05, tenth(at - before.at))
       }
-    } else next.unshift({ hz, snr, at, width: 0.05, period: before ? tenth(at - before.at) : 0 })
+    } else
+      next.unshift({
+        hz: before?.hz ?? hz,
+        snr,
+        at,
+        width: 0.05,
+        period: before ? tenth(at - before.at) : 0
+      })
   }
   return next.slice(0, 1024)
 }
@@ -98,11 +105,11 @@ const demoBands = [
   [1060000, 6800, 24]
 ] as const
 const pulseBands = [
-  [-283000, 8200, 27],
+  [-283000, 4200, 27],
   [-112000, 3200, 30],
-  [3800, 11000, 43],
+  [3800, 4500, 43],
   [195000, 4600, 33],
-  [332000, 6600, 17]
+  [332000, 4200, 17]
 ] as const
 export function bench(c: Config, deliver: (s: Sample) => void) {
   let tick = 0
