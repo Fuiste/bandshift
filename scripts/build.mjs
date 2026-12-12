@@ -17,7 +17,12 @@ const options = {
 }
 await build({
   ...options,
-  entryPoints: { main: 'src/main.ts', preload: 'src/preload.ts', cli: 'src/terminal.ts' }
+  entryPoints: {
+    main: 'src/main.ts',
+    preload: 'src/preload.ts',
+    cli: 'src/terminal.ts',
+    daemon: 'src/daemon.ts'
+  }
 })
 await import('./renderer.mjs')
 const licenses = [

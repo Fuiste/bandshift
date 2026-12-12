@@ -45,19 +45,15 @@ const timeout = (duration: number) =>
 // out of the short-lived spawner scope once the child has started.
 const launch = (profile: string) =>
   Effect.gen(function* () {
-    const child = yield* ChildProcess.make(
-      process.execPath,
-      [join(__dirname, 'cli.cjs'), 'serve', '--profile', profile],
-      {
-        env: { ELECTRON_RUN_AS_NODE: '1' },
-        extendEnv: true,
-        detached: true,
-        windowsHide: true,
-        stdin: 'ignore',
-        stdout: 'ignore',
-        stderr: 'ignore'
-      }
-    )
+    const child = yield* ChildProcess.make(process.execPath, [join(__dirname, 'daemon.cjs'), profile], {
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+      extendEnv: true,
+      detached: true,
+      windowsHide: true,
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore'
+    })
     yield* child.unref
   }).pipe(
     Effect.scoped,
@@ -89,7 +85,7 @@ class Starting extends Data.TaggedError('Starting') {}
 // Local starts usually finish in the first quarter second. Poll more
 // gently while a slower driver enumerates devices.
 const startup = Schedule.forever.pipe(
-  Schedule.addDelay(({ elapsed }) => Effect.succeed(elapsed < 250 ? 20 : 80)),
+  Schedule.addDelay(({ elapsed }) => Effect.succeed(elapsed < 250 ? 10 : 80)),
   Schedule.upTo({ duration: '8 seconds' })
 )
 
