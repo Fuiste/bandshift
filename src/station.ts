@@ -204,6 +204,9 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
       try {
         capture.write(sample.type === 'iq' ? sample.data : sample.pcm)
       } catch (e) {
+        if (sample.type === 'iq') {
+          onLoss(epoch, reason(e))
+        }
         warn(reason(e))
         try {
           finalize()
@@ -399,13 +402,18 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
             throw Error('Raw I/Q recording requires a live receiver')
           await change(cfg, true)
         }
-        capture = openCapture(
-          dir,
-          cfg,
-          cmd.kind,
-          clock(),
-          cfg.source === 'file' ? store.value.inputs.fileHz : cfg.hz
-        )
+        try {
+          capture = openCapture(
+            dir,
+            cfg,
+            cmd.kind,
+            clock(),
+            cfg.source === 'file' ? store.value.inputs.fileHz : cfg.hz
+          )
+        } catch (cause) {
+          if (cmd.kind === 'iq') await change(cfg)
+          throw cause
+        }
         return commit({}, 'capture.started')
       }
     }
