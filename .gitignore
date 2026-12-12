@@ -5,6 +5,10 @@ release/
 *.log
 *.wav
 *.cu8
+*.uc8
+*.raw
+station.key
+captures/
 *.iq
 *.sqlite*
 *.sigmf-data
