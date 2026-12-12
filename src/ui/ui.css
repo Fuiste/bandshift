@@ -1,66 +1,305 @@
-.power { color: var(--active); font-weight: bold; min-height: 24px }
-.station b, .device strong b, .device span, .columns span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.device strong { max-width: 90% }
-.device strong b { font-weight: inherit }
-.device span { max-width: 84% }
-.gain { display:flex; align-items:center; gap:8px; margin-bottom:1.45vh }
-.gain .range { grid-template-columns: 25% 1fr 30%; flex: 1 }
-.gain-mode { font: 10px var(--mono); color:var(--active); text-transform:uppercase; border:1px solid var(--line); padding:4px 6px }
-.gain input:disabled { opacity: .5; cursor: default }
-.wave input { height:100% }
-.wave:focus-within { outline: 2px solid var(--o) }
-.standby { position:absolute; inset:0; display:grid; place-items:center; background:#0e141a47; cursor:auto }
-.standby>div { border-left: 3px solid var(--o); background:var(--slate); padding:20px; max-width:75%; max-height:90%; overflow:auto }
-.standby small { display:block; margin-bottom:14px }
-.standby p { margin-bottom:12px; overflow-wrap:anywhere }
-.standby button+button { margin-left:12px }
-dialog .item { white-space: normal; overflow-wrap:anywhere }
-dialog input { cursor:text }
-dialog main p { overflow-wrap:anywhere }
-dialog .item span { min-width:0 }
-#notice { max-width:80%; overflow-wrap:anywhere; bottom:0; padding:5px 14px; min-height:var(--foot); font:13px var(--body) }
-.contact[hidden] { display:none }
-.empty { color:var(--dim); line-height:1.4; font-size:17px }
-.profile .empty { padding:.7em 0; font-size:14px }
-.flight .jet { pointer-events:none; max-width:26% }
-.flight .ident h1 { font-size:clamp(31px,min(3.45vw,5.2vh),77px) }
-.hunter .list .item { grid-template-columns:26px 1fr 20% 22% }
-.hunter .bar button { font-size:clamp(10px,.8vw,14px) }
-@media (max-width:1130px) { .hunter .bar .stamp { display:none } }
-.info .meta b { overflow-wrap:anywhere }
-.info .outlined { width:100%; white-space:normal }
-.vessels { list-style:none; padding:0; margin:14px 0; max-height:32vh; overflow:auto }
-.vessels li { border-top:1px solid var(--line); padding:10px 0; color:var(--dim); font:13px var(--mono); line-height:1.5 }
-.vessels li strong, .vessels li small { display:block }
-.vessels li strong { font: bold 19px var(--body); color:var(--paper) }
-.chooser { display:flex; align-items:center; gap:9px }
-.chooser label { flex:1; min-width:0 }
-.chooser button { margin-top:6px }
-.instrument { grid-template-rows:clamp(55px,7.6vh,80px) minmax(0,1fr) 70px }
-.field-chart,.fax-chart { position:relative; background:#10171e }
-.fax-chart { container-type:inline-size; overflow:auto; background:repeating-linear-gradient(0deg,#10171e 0 38px, #29343d 38px 39px) }
-.fax-frame { height:calc(var(--lines,0) * .1cqw); overflow:hidden; position:relative }
-.fax-frame canvas { position:absolute; height:auto }
-.field-controls { display:flex; gap:2vw; padding:0 var(--pad); align-items:center; background:var(--slate); border-top:1px solid var(--line) }
-.field-controls .range { flex:1; grid-template-columns:auto 1fr auto }
-.field-controls .range+.range { margin:0 }
-.field-controls small:last-child { margin-left:auto }
-.info .fine+.primary { margin-top:2vh }
-.memory-tools { display:flex; align-items:center; gap:6px }
-.memory-tools button:first-child { width:auto; padding:0 7px; text-transform:uppercase; color:var(--dim); font:11px var(--mono) }
-.merge-list { max-height:42vh; overflow:auto; margin:14px 0 }
-.merge-list label { display:flex; align-items:center; gap:14px; padding:12px; margin:0; border-top:1px solid var(--line); cursor:pointer }
-.merge-list label:hover { background:var(--hi) }
-.merge-list label:has(:checked) { background:#372c28 }
-.merge-list input { margin:0; width:16px; height:16px; accent-color:var(--o); cursor:pointer; flex:none }
-.merge-list span { flex:1; display:grid; gap:4px; overflow-wrap:anywhere }
-.merge-list small { margin:0 }
-.merge-list .prior { color:var(--active) }
-.merge-controls { display:flex; gap:14px; color:var(--paper); margin-bottom:17px }
-#merge-count { color:var(--active) }
-dialog textarea { display:block; width:100%; resize:vertical; min-height:90px; background:var(--void); border:1px solid #6d7983; padding:10px; color:var(--paper); font:16px var(--body) }
-dialog textarea:focus-visible { outline:2px solid var(--o) }
-.log .info .meta b { white-space:pre-wrap }
-.log .columns span:last-child { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; max-height:2.5em; overflow-wrap:anywhere; white-space:normal }
-dialog audio { display:block; width:100%; margin:0 0 18px }
-.info .outlined+.outlined { margin-top:10px }
+.power {
+  color: var(--active);
+  font-weight: bold;
+  min-height: 24px;
+}
+.station b,
+.device strong b,
+.device span,
+.columns span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device strong {
+  max-width: 90%;
+}
+.device strong b {
+  font-weight: inherit;
+}
+.device span {
+  max-width: 84%;
+}
+.gain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 1.45vh;
+}
+.gain .range {
+  grid-template-columns: 25% 1fr 30%;
+  flex: 1;
+}
+.gain-mode {
+  font: 10px var(--mono);
+  color: var(--active);
+  text-transform: uppercase;
+  border: 1px solid var(--line);
+  padding: 4px 6px;
+}
+.gain input:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.wave input {
+  height: 100%;
+}
+.wave:focus-within {
+  outline: 2px solid var(--o);
+}
+.standby {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #0e141a47;
+  cursor: auto;
+}
+.standby > div {
+  border-left: 3px solid var(--o);
+  background: var(--slate);
+  padding: 20px;
+  max-width: 75%;
+  max-height: 90%;
+  overflow: auto;
+}
+.standby small {
+  display: block;
+  margin-bottom: 14px;
+}
+.standby p {
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.standby button + button {
+  margin-left: 12px;
+}
+dialog .item {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+dialog input {
+  cursor: text;
+}
+dialog main p {
+  overflow-wrap: anywhere;
+}
+dialog .item span {
+  min-width: 0;
+}
+#notice {
+  max-width: 80%;
+  overflow-wrap: anywhere;
+  bottom: 0;
+  padding: 5px 14px;
+  min-height: var(--foot);
+  font: 13px var(--body);
+}
+.contact[hidden] {
+  display: none;
+}
+.empty {
+  color: var(--dim);
+  line-height: 1.4;
+  font-size: 17px;
+}
+.profile .empty {
+  padding: 0.7em 0;
+  font-size: 14px;
+}
+.flight .jet {
+  pointer-events: none;
+  max-width: 26%;
+}
+.flight .ident h1 {
+  font-size: clamp(31px, min(3.45vw, 5.2vh), 77px);
+}
+.hunter .list .item {
+  grid-template-columns: 26px 1fr 20% 22%;
+}
+.hunter .bar button {
+  font-size: clamp(10px, 0.8vw, 14px);
+}
+@media (max-width: 1130px) {
+  .hunter .bar .stamp {
+    display: none;
+  }
+}
+.info .meta b {
+  overflow-wrap: anywhere;
+}
+.info .outlined {
+  width: 100%;
+  white-space: normal;
+}
+.vessels {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0;
+  max-height: 32vh;
+  overflow: auto;
+}
+.vessels li {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  color: var(--dim);
+  font: 13px var(--mono);
+  line-height: 1.5;
+}
+.vessels li strong,
+.vessels li small {
+  display: block;
+}
+.vessels li strong {
+  font: bold 19px var(--body);
+  color: var(--paper);
+}
+.chooser {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.chooser label {
+  flex: 1;
+  min-width: 0;
+}
+.chooser button {
+  margin-top: 6px;
+}
+.instrument {
+  grid-template-rows: clamp(55px, 7.6vh, 80px) minmax(0, 1fr) 70px;
+}
+.field-chart,
+.fax-chart {
+  position: relative;
+  background: #10171e;
+}
+.fax-chart {
+  container-type: inline-size;
+  overflow: auto;
+  background: repeating-linear-gradient(0deg, #10171e 0 38px, #29343d 38px 39px);
+}
+.fax-frame {
+  height: calc(var(--lines, 0) * 0.1cqw);
+  overflow: hidden;
+  position: relative;
+}
+.fax-frame canvas {
+  position: absolute;
+  height: auto;
+}
+.field-controls {
+  display: flex;
+  gap: 2vw;
+  padding: 0 var(--pad);
+  align-items: center;
+  background: var(--slate);
+  border-top: 1px solid var(--line);
+}
+.field-controls .range {
+  flex: 1;
+  grid-template-columns: auto 1fr auto;
+}
+.field-controls .range + .range {
+  margin: 0;
+}
+.field-controls small:last-child {
+  margin-left: auto;
+}
+.info .fine + .primary {
+  margin-top: 2vh;
+}
+.memory-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.memory-tools button:first-child {
+  width: auto;
+  padding: 0 7px;
+  text-transform: uppercase;
+  color: var(--dim);
+  font: 11px var(--mono);
+}
+.merge-list {
+  max-height: 42vh;
+  overflow: auto;
+  margin: 14px 0;
+}
+.merge-list label {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  margin: 0;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.merge-list label:hover {
+  background: var(--hi);
+}
+.merge-list label:has(:checked) {
+  background: #372c28;
+}
+.merge-list input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--o);
+  cursor: pointer;
+  flex: none;
+}
+.merge-list span {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.merge-list small {
+  margin: 0;
+}
+.merge-list .prior {
+  color: var(--active);
+}
+.merge-controls {
+  display: flex;
+  gap: 14px;
+  color: var(--paper);
+  margin-bottom: 17px;
+}
+#merge-count {
+  color: var(--active);
+}
+dialog textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  min-height: 90px;
+  background: var(--void);
+  border: 1px solid #6d7983;
+  padding: 10px;
+  color: var(--paper);
+  font: 16px var(--body);
+}
+dialog textarea:focus-visible {
+  outline: 2px solid var(--o);
+}
+.log .info .meta b {
+  white-space: pre-wrap;
+}
+.log .columns span:last-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-height: 2.5em;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+dialog audio {
+  display: block;
+  width: 100%;
+  margin: 0 0 18px;
+}
+.info .outlined + .outlined {
+  margin-top: 10px;
+}

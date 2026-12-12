@@ -9,14 +9,22 @@ export function audioHistory() {
   const peaks = new Uint16Array(HISTORY / WINDOW)
   let tail = 0
   return {
-    get first() { return Math.max(0, tail - HISTORY) },
-    get end() { return tail },
-    reset() { tail = 0; peaks.fill(0) },
+    get first() {
+      return Math.max(0, tail - HISTORY)
+    },
+    get end() {
+      return tail
+    },
+    reset() {
+      tail = 0
+      peaks.fill(0)
+    },
     push(bytes) {
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
       for (let n = 0; n + 1 < bytes.length; n += 2) {
         const sample = view.getInt16(n, true)
-        const i = tail++ % HISTORY, j = Math.floor(i / WINDOW)
+        const i = tail++ % HISTORY,
+          j = Math.floor(i / WINDOW)
         if (i % WINDOW === 0) peaks[j] = 0
         peaks[j] = Math.max(peaks[j], Math.abs(sample))
         pcm[i] = sample
@@ -30,20 +38,32 @@ export function audioHistory() {
     },
     peak(start, end) {
       let peak = 0
-      for (let i = Math.floor(Math.max(this.first, start) / WINDOW); i < Math.min(tail, end) / WINDOW; i++) {
+      for (
+        let i = Math.floor(Math.max(this.first, start) / WINDOW);
+        i < Math.min(tail, end) / WINDOW;
+        i++
+      ) {
         peak = Math.max(peak, peaks[i % peaks.length])
       }
       return peak / 32768
-    },
+    }
   }
 }
 
 export function monitor(report) {
   const history = audioHistory()
   const scheduled = new Set()
-  let context, output, playing = true, muted = false, volume = 64, preview = false
-  let next = 0, queued = 0, live = true
-  const position = () => Math.max(history.first, queued - Math.round(Math.max(0, next - (context?.currentTime ?? 0)) * RATE))
+  let context,
+    output,
+    playing = true,
+    muted = false,
+    volume = 64,
+    preview = false
+  let next = 0,
+    queued = 0,
+    live = true
+  const position = () =>
+    Math.max(history.first, queued - Math.round(Math.max(0, next - (context?.currentTime ?? 0)) * RATE))
 
   function silence() {
     queued = position()
@@ -52,7 +72,8 @@ export function monitor(report) {
     scheduled.clear()
   }
   function level() {
-    if (output) output.gain.setTargetAtTime(muted || preview ? 0 : volume / 100, context.currentTime, 0.009)
+    if (output)
+      output.gain.setTargetAtTime(muted || preview ? 0 : volume / 100, context.currentTime, 0.009)
   }
   function activate() {
     if (!context) {
@@ -62,7 +83,7 @@ export function monitor(report) {
       level()
     }
     if (context.state === 'suspended') {
-      context.resume().then(feed, error => report(error.message))
+      context.resume().then(feed, (error) => report(error.message))
     }
   }
   function feed() {
@@ -71,7 +92,7 @@ export function monitor(report) {
     queued = Math.max(history.first, queued)
     // Bound latency after a suspended window or a stalled renderer.
     if (live && history.end - queued > RATE / 2) queued = history.end - RATE / 8
-    while (next < now + .18 && history.end - queued >= 480) {
+    while (next < now + 0.18 && history.end - queued >= 480) {
       const size = Math.min(history.end - queued, 2400)
       const node = context.createBufferSource()
       node.buffer = context.createBuffer(1, size, RATE)
@@ -79,19 +100,31 @@ export function monitor(report) {
       node.connect(output)
       node.onended = () => scheduled.delete(node)
       scheduled.add(node)
-      if (next < now) next = now + .045
+      if (next < now) next = now + 0.045
       node.start(next)
       queued += size
       next += size / RATE
     }
   }
   return {
-    get playing() { return playing },
-    get muted() { return muted },
-    get volume() { return volume },
-    get available() { return (history.end - history.first) / RATE },
-    get delay() { return live ? 0 : (history.end - position()) / RATE },
-    get blocked() { return playing && context?.state === 'suspended' },
+    get playing() {
+      return playing
+    },
+    get muted() {
+      return muted
+    },
+    get volume() {
+      return volume
+    },
+    get available() {
+      return (history.end - history.first) / RATE
+    },
+    get delay() {
+      return live ? 0 : (history.end - position()) / RATE
+    },
+    get blocked() {
+      return playing && context?.state === 'suspended'
+    },
     activate,
     push(bytes) {
       history.push(bytes)
@@ -106,12 +139,27 @@ export function monitor(report) {
     },
     toggle() {
       playing = !playing
-      if (!playing) { silence(); live = false }
-      else { activate(); feed() }
+      if (!playing) {
+        silence()
+        live = false
+      } else {
+        activate()
+        feed()
+      }
     },
-    preview(active) { preview = active; level() },
-    mute() { muted = !muted; level() },
-    setVolume(value) { volume = value; muted = false; level() },
+    preview(active) {
+      preview = active
+      level()
+    },
+    mute() {
+      muted = !muted
+      level()
+    },
+    setVolume(value) {
+      volume = value
+      muted = false
+      level()
+    },
     seek(seconds) {
       silence()
       activate()
@@ -124,17 +172,19 @@ export function monitor(report) {
       const head = Math.floor((1 - this.delay / 60) * (width - 1))
       c.clearRect(0, 0, width, height)
       for (let x = 0; x < width; x += 3) {
-        const start = history.end - HISTORY + HISTORY * x / width
-        const peak = history.peak(start, start + 3 * HISTORY / width)
-        if (start + 3 * HISTORY / width <= history.first) continue
-        const y = Math.max(.6, Math.sqrt(peak) * height * .46)
+        const start = history.end - HISTORY + (HISTORY * x) / width
+        const peak = history.peak(start, start + (3 * HISTORY) / width)
+        if (start + (3 * HISTORY) / width <= history.first) continue
+        const y = Math.max(0.6, Math.sqrt(peak) * height * 0.46)
         c.fillStyle = x < head ? '#a6b9c5' : '#475764'
         c.fillRect(x, height / 2 - y, 1.5, y * 2)
       }
       c.fillStyle = '#ff642b'
       c.fillRect(head - 1, 0, 2, height)
     },
-    close() { silence(); context?.close() },
+    close() {
+      silence()
+      context?.close()
+    }
   }
 }
-
