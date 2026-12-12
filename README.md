@@ -2,7 +2,7 @@
 
 a receive-only radio workstation for windows x64. tune a broadcast, rewind the last minute, look for repeating bursts or switch the receiver to 1090 mhz and follow aircraft. the electron desktop and command line control the same local station.
 
-**[windows installer](https://github.com/Fuiste/bandshift/releases/download/v0.1.1/bandshift-0.1.1-windows-x64-setup.exe)** · [portable zip](https://github.com/Fuiste/bandshift/releases/download/v0.1.1/bandshift-0.1.1-windows-x64.zip) · [sha-256 checksums](https://github.com/Fuiste/bandshift/releases/download/v0.1.1/SHA256SUMS.txt) · [all releases](https://github.com/Fuiste/bandshift/releases)
+**[windows installer](https://github.com/Fuiste/bandshift/releases/download/v0.2.0/bandshift-0.2.0-windows-x64-setup.exe)** · [portable zip](https://github.com/Fuiste/bandshift/releases/download/v0.2.0/bandshift-0.2.0-windows-x64.zip) · [sha-256 checksums](https://github.com/Fuiste/bandshift/releases/download/v0.2.0/SHA256SUMS.txt) · [all releases](https://github.com/Fuiste/bandshift/releases)
 
 ![bandshift receiving live wideband fm on a nooelec at 94.9 mhz, with the spectrum, waterfall, gain and audio history visible](docs/screenshots/receiver.png)
 
@@ -10,7 +10,9 @@ a receive-only radio workstation for windows x64. tune a broadcast, rewind the l
 
 ## install and listen
 
-1. download the installer and run it for your windows account, or extract the **entire** portable zip and open `Bandshift.exe`. both include the station, cli, native dsp worker and desktop. no node installation is needed. the binaries are unsigned. compare `Get-FileHash .\bandshift-0.1.1-windows-x64-setup.exe -Algorithm SHA256` with the published sums.
+**upgrading from 0.1.x** — the wire protocol and profile format are compatible. finish recordings, close the old window and run `bin\bandshift.cmd station shutdown` from the old app folder before upgrading. otherwise the new desktop can reconnect to the previous background station.
+
+1. download the installer and run it for your windows account, or extract the **entire** portable zip and open `Bandshift.exe`. both include the station, cli, native dsp worker and desktop. no node installation is needed. the binaries are unsigned. compare `Get-FileHash .\bandshift-0.2.0-windows-x64-setup.exe -Algorithm SHA256` with the published sums.
 2. close other apps using the same tuner. if your rtl-sdr already works in sdr++ or adsb1090, bandshift checks their usual windows locations for `rtlsdr.dll`. usb drivers and vendor libraries are separate. see [receiver setup](docs/radio.md#select-an-input) for search paths and overrides.
 3. on first launch a lone rtl receiver is selected and idle. click **start** or press **space**. to try it without hardware, open the source selector at upper right and choose **demo**. selecting an input starts it.
 4. press **f** to enter a frequency in mhz. try a local fm station in **wfm**. the included memories are seattle examples. use **memories → import** to preview and merge an sdr++ bookmark file.
@@ -129,10 +131,12 @@ use `node dist/cli.cjs --help` for the development cli. `pnpm run package` build
 
 ### how it works
 
-- [domain](src/domain.ts) defines the command schema, pure tuning decisions and state transitions. [signal](src/signal.ts) folds peaks into bursts and reconciles aircraft reports. the [renderer model](src/ui/model.mjs) keeps window-local interaction state separate.
-- [station](src/station.ts) uses effect v4 layers, scoped resources and serialized commands. the desktop and cli share a versioned, authenticated [local pipe](src/protocol.ts). the [store](src/store.ts) commits event patches, receipts and snapshots in sqlite.
+- [domain](src/domain.ts) defines the command schema, pure tuning decisions and state transitions. [signal](src/signal.ts) folds peaks into bursts and reconciles aircraft reports. the [renderer](src/ui/program.ts) maps typed messages to a new model and commands. [its effect runtime](src/ui/runtime.ts) manages requests, timers and subscriptions.
+- [the station](src/station.ts) processes commands and receiver notices on one scoped fiber. the [desktop](src/main.ts) and [cli](src/cli.ts) share an effect v4 [http client](src/client.ts) and [server](src/server.ts) over an authenticated local named pipe. the [store](src/store.ts) commits event patches, receipts and snapshots in sqlite.
 - the [native worker](native/main.cpp) keeps sample processing out of the js event loop. it performs filtering, demodulation, fft and protocol decoding. clients receive spectrum and audio frames. raw samples cross the worker boundary for recording on request.
 - the [original design](design/station.md) also discusses future multi-channel planning. this release handles one active tuner per profile and an optional sbs feed.
+
+[follow a tune through the architecture](docs/architecture.md) for the service layers, error handling, resource lifetimes and test seams.
 
 ### flight map performance
 
@@ -141,6 +145,10 @@ the bundled offline map separates terrain from city labels, range rings, aircraf
 `pnpm run bench:flights` runs an isolated 60 hz electron window with a synthetic feed. it measures animation-frame intervals during repeated zooms, window resizing and updates to 100 aircraft. it also checks marker alignment, focus, selection, wheel zoom and track expiry. the benchmark uses no radio or live station. offscreen timings measure renderer cadence and can differ from the frames presented on your display.
 
 ### verification
+
+the 0.2.0 packaged renderer at 1440 × 900 averaged **60.0 fps** on repeated zooms, **56.4 fps** while resizing and **58.2 fps** on zooms with 100 simulated aircraft. no stale frames across 45 sizes. two resize frames and two dense-traffic frames exceeded 25 ms. these are single-machine measurements.
+
+in a separate 0.2.0 replay at 2.4 million samples/s, all 288,000 pcm samples and 120 spectra matched the direct worker output. an rtl_tcp loopback preserved all 25,165,824 bytes in a sigmf recording. both used synthetic data. the physical radio results below are from the original release.
 
 | path | exercised for 0.1.0 |
 | --- | --- |
