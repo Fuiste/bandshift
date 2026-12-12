@@ -1,11 +1,11 @@
 import { Schema as S } from 'effect'
-import { Command } from './domain.ts'
+import { ClientCommand, type Command } from './domain.ts'
 import type { Control, Reply } from './contract.ts'
 import type { previewBookmarks } from './import.ts'
 
 // The browser can only name existing recordings. File selection belongs to Electron.
 export const DesktopCommand = S.Union([
-  Command,
+  ClientCommand,
   S.Struct({ op: S.Literal('import') }),
   S.Struct({ op: S.Literal('browse') }),
   S.Struct({ op: S.Literal('reveal'), id: S.NonEmptyString }),
@@ -23,6 +23,7 @@ export type DesktopReply<C extends DesktopCommand> = C extends Command
         : void
 export type DesktopEvent =
   | Control
+  | { readonly type: 'disconnected'; readonly message: string }
   | { readonly type: 'audio'; readonly pcm: Uint8Array }
   | { readonly type: 'spectrum'; readonly bins: Uint8Array; readonly peak: number }
 export interface Bridge {

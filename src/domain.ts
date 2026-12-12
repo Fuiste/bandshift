@@ -58,8 +58,8 @@ const inputFields = {
 }
 const inputs = S.Struct(inputFields)
 export type Inputs = typeof inputs.Type
-export const Command = S.Union([
-  S.Struct({ op: S.Literals(['status', 'sources', 'stop', 'clip', 'shutdown']) }),
+export const ClientCommand = S.Union([
+  S.Struct({ op: S.Literals(['status', 'sources', 'stop', 'clip']) }),
   S.Struct({ op: S.Literal('events'), after: bounded(0, Number.MAX_SAFE_INTEGER) }),
   S.Struct({ op: S.Literal('plan'), config: Patch }),
   S.Struct({ op: S.Literal('apply'), id: label, revision: S.optional(S.Int) }),
@@ -80,6 +80,7 @@ export const Command = S.Union([
     fileHz: S.optional(hz)
   })
 ])
+export const Command = S.Union([ClientCommand, S.Struct({ op: S.Literal('shutdown') })])
 export type Command = typeof Command.Type
 export const parseCommand = S.decodeUnknownSync(Command, { onExcessProperty: 'error' })
 export const Source = S.Struct({

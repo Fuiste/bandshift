@@ -1,150 +1,162 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, session } from 'electron'
-import { open } from 'node:fs/promises'
-import { wavHeader } from './store.ts'
-import { statSync, readFileSync } from 'node:fs'
-import { previewBookmarks } from './import.ts'
-import { join, resolve, sep } from 'node:path'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { request, subscribe } from './client.ts'
-import { parseCommand } from './domain.ts'
-import { profileName, endpoint } from './protocol.ts'
-import type { Snapshot } from './station.ts'
-import { captureFolder } from './store.ts'
+import { Cause, Effect, FiberHandle, FiberSet, Stream } from 'effect'
+import type { DesktopEvent } from './bridge.ts'
+import { clientLayer, StationClient } from './client.ts'
+import { Desktop, DesktopError, execute } from './desktop.ts'
+import { profileDirectory, profilePlatform } from './protocol.ts'
+
 const args = process.argv.slice(app.isPackaged ? 1 : 2)
-const profile = profileName(
-  args.includes('--profile') ? (args[args.indexOf('--profile') + 1] ?? 'home') : 'home'
-)
+const profile = args.includes('--profile') ? (args[args.indexOf('--profile') + 1] ?? 'home') : 'home'
 const page = pathToFileURL(join(__dirname, 'ui', 'index.html')).href
-let win: BrowserWindow | null = null,
-  unsubscribe: (() => void) | undefined
-let watching = false
-const trusted = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) =>
-  !!win &&
-  e.sender === win.webContents &&
-  e.senderFrame?.url === page &&
-  e.senderFrame === win.webContents.mainFrame
-async function observe() {
-  if (watching || !win) return
-  watching = true
-  try {
-    const stop = await subscribe(profile, (event) => {
-      if (!win || win.isDestroyed()) return
-      win.webContents.send('station:event', event)
-      if (event.type === 'error' && event.message === 'Station disconnected') {
-        unsubscribe?.()
-        unsubscribe = undefined
-        watching = false
+const fault = (cause: unknown) =>
+  new DesktopError({ message: cause instanceof Error ? cause.message : String(cause) })
+
+const host = (win: BrowserWindow) =>
+  Desktop.of({
+    directory: profileDirectory(profile),
+    choose: (purpose) =>
+      Effect.tryPromise({
+        try: () =>
+          dialog.showOpenDialog(
+            win,
+            purpose === 'import'
+              ? {
+                  properties: ['openFile'],
+                  title: 'Import SDR++ memories',
+                  defaultPath: join(
+                    process.env.LOCALAPPDATA ?? '',
+                    'Programs',
+                    'SDRPlusPlus',
+                    'frequency_manager_config.json'
+                  ),
+                  filters: [{ name: 'SDR++ frequency manager', extensions: ['json'] }]
+                }
+              : {
+                  properties: ['openFile'],
+                  filters: [
+                    {
+                      name: 'Unsigned 8-bit I/Q',
+                      extensions: ['sigmf-data', 'cu8', 'uc8', 'iq', 'raw', 'bin']
+                    }
+                  ]
+                }
+          ),
+        catch: fault
+      }).pipe(Effect.map((result) => result.filePaths[0] ?? '')),
+    reveal: (file) => Effect.try({ try: () => shell.showItemInFolder(file), catch: fault })
+  })
+
+const openWindow = Effect.acquireRelease(
+  Effect.sync(() => {
+    const win = new BrowserWindow({
+      title: 'Bandshift',
+      width: 1520,
+      height: 960,
+      minWidth: 990,
+      minHeight: 715,
+      backgroundColor: '#141b22',
+      autoHideMenuBar: true,
+      show: false,
+      webPreferences: {
+        preload: join(__dirname, 'preload.cjs'),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+        backgroundThrottling: false
       }
     })
-    if (!win) stop()
-    else unsubscribe = stop
-  } catch (e) {
-    watching = false
-    win?.webContents.send('station:event', { type: 'error', message: String(e) })
+    win.setMenu(null)
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    win.webContents.on('will-navigate', (e) => e.preventDefault())
+    if (process.env.BANDSHIFT_HEADLESS !== '1') win.once('ready-to-show', () => win.show())
+    return win
+  }),
+  (win) =>
+    Effect.sync(() => {
+      if (!win.isDestroyed()) win.destroy()
+    })
+)
+
+const attach = Effect.fn('Electron.attach')(function* (win: BrowserWindow) {
+  const trusted = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) =>
+    !win.isDestroyed() &&
+    e.sender === win.webContents &&
+    e.senderFrame?.url === page &&
+    e.senderFrame === win.webContents.mainFrame
+  const send = (event: DesktopEvent) =>
+    Effect.sync(() => {
+      if (!win.isDestroyed()) win.webContents.send('station:event', event)
+    })
+  const client = yield* StationClient
+  const listen = client.events.pipe(
+    Stream.runForEach(send),
+    Effect.catch((error) => send({ type: 'disconnected', message: error.message }))
+  )
+  const observe = yield* FiberHandle.makeRuntime<never>()
+  const resume = () => {
+    observe(listen, { onlyIfMissing: true })
   }
-}
-ipcMain.on('station:observe', (e) => {
-  if (trusted(e)) void observe()
-})
-ipcMain.handle('station:request', async (e, command: unknown) => {
-  if (!trusted(e) || !win) throw Error('Untrusted frame')
-  if (typeof command === 'object' && command && 'op' in command) {
-    if (command.op === 'import') {
-      const selected = await dialog.showOpenDialog(win, {
-        properties: ['openFile'],
-        title: 'Import SDR++ memories',
-        defaultPath: join(
-          process.env.LOCALAPPDATA ?? '',
-          'Programs',
-          'SDRPlusPlus',
-          'frequency_manager_config.json'
-        ),
-        filters: [{ name: 'SDR++ frequency manager', extensions: ['json'] }]
-      })
-      const path = selected.filePaths[0]
-      if (!path) return null
-      if (statSync(path).size > 4 * 1024 * 1024) throw Error('Memory list is too large.')
-      return previewBookmarks(JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')), [])
-    }
-    if (command.op === 'browse') {
-      const result = await dialog.showOpenDialog(win, {
-        properties: ['openFile'],
-        filters: [
-          { name: 'Unsigned 8-bit I/Q', extensions: ['sigmf-data', 'cu8', 'uc8', 'iq', 'raw', 'bin'] }
-        ]
-      })
-      return result.filePaths[0] ?? ''
-    }
-    if (['reveal', 'preview'].includes(String(command.op)) && 'id' in command) {
-      const state = (await request(profile, { op: 'status' })) as Snapshot
-      const file = state.journal.find((item) => item.id === command.id)?.file
-      if (!file || !resolve(file).startsWith(captureFolder(endpoint(profile).dir) + sep))
-        throw Error('Recording unavailable')
-      if (command.op === 'preview') {
-        if (!file.endsWith('.wav')) throw Error('Only WAV audio can be previewed')
-        const fd = await open(file, 'r')
-        try {
-          const output = Buffer.alloc(44 + 60 * 96000)
-          const { bytesRead } = await fd.read(output)
-          if (bytesRead <= 44 || output.toString('ascii', 0, 4) !== 'RIFF')
-            throw Error('Invalid WAV recording')
-          wavHeader(bytesRead - 44).copy(output)
-          return output.buffer.slice(0, bytesRead)
-        } finally {
-          await fd.close()
-        }
-      }
-      shell.showItemInFolder(file)
-      return
-    }
+  const onObserve = (e: Electron.IpcMainEvent) => {
+    if (trusted(e)) resume()
   }
-  const cmd = parseCommand(command)
-  if (cmd.op === 'shutdown') throw Error('Use the CLI to shut down a station')
-  const result = await request(profile, cmd)
-  if (!watching) void observe()
-  return result
+
+  // Only Electron needs a Promise. Closing the window interrupts every pending
+  // invoke and releases the single stream before disposing of the HTTP client.
+  const invoke = yield* FiberSet.makeRuntimePromise<Effect.Services<ReturnType<typeof execute>>>()
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      ipcMain.handle('station:request', (e, input: unknown) =>
+        invoke(
+          trusted(e)
+            ? execute(input).pipe(Effect.tap(() => Effect.sync(resume)))
+            : Effect.fail(new DesktopError({ message: 'Untrusted frame' }))
+        )
+      )
+      ipcMain.on('station:observe', onObserve)
+    }),
+    () =>
+      Effect.sync(() => {
+        ipcMain.removeHandler('station:request')
+        ipcMain.off('station:observe', onObserve)
+      })
+  )
+  yield* Effect.tryPromise({ try: () => win.loadURL(page), catch: fault })
+  yield* Effect.callback<void>((resume) => {
+    const close = () => resume(Effect.void)
+    if (win.isDestroyed()) return close()
+    win.once('closed', close)
+    return Effect.sync(() => {
+      win.off('closed', close)
+    })
+  })
 })
-const openWindow = async () => {
-  win = new BrowserWindow({
-    title: 'Bandshift',
-    width: 1520,
-    height: 960,
-    minWidth: 990,
-    minHeight: 715,
-    backgroundColor: '#141b22',
-    autoHideMenuBar: true,
-    show: false,
-    webPreferences: {
-      preload: join(__dirname, 'preload.cjs'),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      webSecurity: true,
-      backgroundThrottling: false
-    }
-  })
-  win.setMenu(null)
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  win.webContents.on('will-navigate', (e) => e.preventDefault())
-  if (process.env.BANDSHIFT_HEADLESS !== '1') win.once('ready-to-show', () => win?.show())
-  win.on('closed', () => {
-    unsubscribe?.()
-    unsubscribe = undefined
-    watching = false
-    win = null
-  })
-  await win.loadURL(page)
-}
-app.setAppUserModelId('com.fuiste.bandshift')
-app.on('window-all-closed', () => app.quit())
-void app
-  .whenReady()
-  .then(async () => {
+
+const application = Effect.scoped(
+  Effect.gen(function* () {
+    yield* Effect.tryPromise({ try: () => app.whenReady(), catch: fault })
     session.defaultSession.setPermissionRequestHandler((_web, _permission, respond) => respond(false))
     session.defaultSession.setPermissionCheckHandler(() => false)
-    await openWindow()
+    const win = yield* openWindow
+    yield* attach(win).pipe(
+      Effect.provideService(Desktop, host(win)),
+      Effect.scoped,
+      Effect.provide(clientLayer(profile)),
+      Effect.provide(profilePlatform)
+    )
   })
-  .catch((e) => {
-    dialog.showErrorBox('Bandshift could not open', String(e))
-    app.quit()
-  })
+)
+
+app.setAppUserModelId('com.fuiste.bandshift')
+// Delay Electron's default quit until all scoped IPC resources have closed.
+app.once('window-all-closed', () => {})
+Effect.runFork(
+  application.pipe(
+    Effect.catchCause((cause) =>
+      Effect.sync(() => dialog.showErrorBox('Bandshift could not open', Cause.pretty(cause)))
+    ),
+    Effect.ensuring(Effect.sync(() => app.quit()))
+  )
+)
