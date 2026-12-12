@@ -1,7 +1,127 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseBookmarks, previewBookmarks } from '../src/import.ts'
-import { initialBank } from '../src/domain.ts'
+import { defaultConfig, defaults, initialBank, type Command } from '../src/domain.ts'
+import { parse, execute, formatStream } from '../src/cli.ts'
+import { mkdtemp, writeFile, readFile, unlink, rmdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+
+function fixture(impacts: readonly string[] = []) {
+  const calls: Command[] = []
+  const send = async (command: Command) => {
+    calls.push(command)
+    if (command.op === 'plan')
+      return { id: 'review', revision: 7, config: { ...defaultConfig, ...command.config }, impacts }
+    return {
+      ...defaults,
+      revision: 7,
+      previous: defaultConfig,
+      inputs: { ...defaults.inputs, file: 'demo.uc8', fileHz: 95500000 }
+    }
+  }
+  return { calls, run: async (...args: string[]) => execute(parse(args), send) }
+}
+
+test('same station and revision serve planned and auto-applied tuning', async () => {
+  const f = fixture()
+  assert.equal(parse(['status']).profile, 'home')
+  assert.equal(parse(['--profile', 'field', 'status']).profile, 'field')
+  await f.run(
+    'tune',
+    '94900000',
+    '--source',
+    'rtl:0',
+    '--mode=wfm',
+    '--gain',
+    'auto',
+    '--squelch',
+    '-81'
+  )
+  assert.deepEqual(f.calls, [
+    {
+      op: 'plan',
+      config: { hz: 94900000, job: 'listen', source: 'rtl:0', mode: 'WFM', gain: null, squelch: -81 }
+    },
+    { op: 'apply', id: 'review', revision: 7 }
+  ])
+  await f.run('hunt', 'start', '--center', '433920000', '--span', '800000', '--plan')
+  assert.deepEqual(f.calls.slice(2), [
+    { op: 'plan', config: { job: 'hunt', hz: 433920000, bw: 800000 } }
+  ])
+})
+
+test('handoff needs a reviewed plan and a revision', async () => {
+  const f = fixture(['Stop listening.'])
+  const receipt = await f.run('flights', 'start')
+  assert.equal(receipt.conflict, true)
+  assert.deepEqual(f.calls, [{ op: 'plan', config: { job: 'adsb' } }])
+  await assert.rejects(f.run('apply', 'review'), /revision/)
+  await assert.rejects(f.run('apply', 'review', '--revision', '3', '--force'), /Missing|Unexpected/)
+  await f.run('apply', 'review', '--revision', '7')
+  assert.deepEqual(f.calls.slice(1), [{ op: 'apply', id: 'review', revision: 7 }])
+})
+
+test('invalid commands never reach the receiver', async () => {
+  const f = fixture()
+  for (const command of [
+    'tune 094.9',
+    'tune 94000000 --mode unknown',
+    'stop now',
+    'tune 0',
+    'start --tuner --direct',
+    'inputs set --file demo.uc8',
+    'record audio --bad 3'
+  ])
+    await assert.rejects(f.run(...command.split(' ')))
+  assert.throws(() => parse(['status', '--profile', '../admin']))
+  assert.throws(() => parse(['station', 'shutdown', '--json', '--json']))
+  assert.deepEqual(f.calls, [])
+})
+
+test('replay and return plan against the configured input, with no implicit writes', async () => {
+  const f = fixture()
+  await f.run('replay', '--plan', '--mode', 'am')
+  await f.run('return', '--plan')
+  assert.deepEqual(f.calls, [
+    { op: 'status' },
+    { op: 'plan', config: { source: 'file', mode: 'AM', hz: 95500000 } },
+    { op: 'status' },
+    { op: 'plan', config: defaultConfig }
+  ])
+})
+
+test('audio and spectrum subscriptions are disjoint', () => {
+  const pcm = Buffer.from([10, 0, 255, 7])
+  const spectrum = { type: 'spectrum', peak: -21, bins: pcm } as const
+  assert.equal(formatStream('audio pipe', spectrum), undefined)
+  assert.equal(formatStream('flights watch', { type: 'audio', pcm }), undefined)
+  assert.deepEqual(formatStream('spectrum watch', spectrum), { peak: -21, bins: [10, 0, 255, 7] })
+  assert.equal(formatStream('audio pipe', { type: 'audio', pcm }), pcm)
+  assert.throws(() => formatStream('station watch', { type: 'error', message: 'detached' }), /detached/)
+})
+
+test('explicit import path previews before any bank mutation and never edits the input', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bandshift-cli-'))
+  const path = join(dir, 'frequency_manager_config.json')
+  const data = JSON.stringify({ bookmarks: { sample: { frequency: 144300000, mode: 0 } } })
+  await writeFile(path, data)
+  try {
+    const f = fixture()
+    await f.run('memory', 'import', path)
+    assert.deepEqual(f.calls, [{ op: 'status' }])
+    await f.run('memory', 'import', path, '--merge')
+    assert.deepEqual(f.calls.at(-1), {
+      op: 'bank',
+      revision: 7,
+      bank: [...initialBank, { name: 'sample', hz: 144300000, mode: 'NFM' }]
+    })
+    assert.equal(await readFile(path, 'utf8'), data)
+  } finally {
+    await unlink(path)
+    await rmdir(dir)
+  }
+})
 
 test('SDR++ import supports legacy lists, frequency manager files and exported groups', () => {
   const bookmarks = {
