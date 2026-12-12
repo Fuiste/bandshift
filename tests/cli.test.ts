@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseBookmarks, previewBookmarks } from '../src/import.ts'
+import { previewBookmarks } from '../src/import.ts'
 import { defaultConfig, defaults, initialBank, type Command } from '../src/domain.ts'
 import { makeCli } from '../src/cli.ts'
 import { StationClient } from '../src/client.ts'
 import { project } from '../src/cli/stream.ts'
 import { decodeReplyEffect, type Snapshot, type StationEvent } from '../src/contract.ts'
 import { ReviewRequired } from '../src/cli/operations.ts'
-import { Effect, Layer, Stdio, Stream, Sink } from 'effect'
+import { Effect, Layer, Result, Stdio, Stream, Sink } from 'effect'
 import * as NodeServices from '@effect/platform-node/NodeServices'
 import { mkdtemp, writeFile, readFile, unlink, rmdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -214,6 +214,7 @@ test('SDR++ import supports legacy lists, frequency manager files and exported g
     maritime: { frequency: 161975000, mode: 0 },
     ssb: { frequency: 14230000, mode: 4 }
   }
+  const parseBookmarks = (input: unknown) => Result.getOrThrow(previewBookmarks(input, [])).add
   const exported = parseBookmarks({ bookmarks })
   assert.deepEqual(
     exported.map((x) => x.mode),
@@ -221,7 +222,9 @@ test('SDR++ import supports legacy lists, frequency manager files and exported g
   )
   assert.deepEqual(parseBookmarks({ lists: { test: bookmarks } }), exported)
   assert.deepEqual(parseBookmarks({ lists: { test: { bookmarks } } }), exported)
-  assert.throws(() => parseBookmarks({}), /Missing/)
+  const malformed = previewBookmarks({}, [])
+  assert.ok(Result.isFailure(malformed))
+  assert.match(malformed.failure.message, /Missing/)
 })
 
 test('a merge preserves local memories and previews skipped, duplicate and unsupported entries', () => {
@@ -236,7 +239,7 @@ test('a merge preserves local memories and previews skipped, duplicate and unsup
       repeat: { frequency: 7030000, mode: 5 }
     }
   }
-  const preview = previewBookmarks(data, initialBank)
+  const preview = Result.getOrThrow(previewBookmarks(data, initialBank))
   assert.deepEqual(preview.add, [{ name: 'cw', hz: 7030000, mode: 'CW' }])
   assert.deepEqual(
     preview.skipped.map((x) => x.reason),
@@ -248,6 +251,6 @@ test('a merge preserves local memories and previews skipped, duplicate and unsup
       'duplicate frequency and mode'
     ]
   )
-  assert.deepEqual(previewBookmarks(data, [...before, ...preview.add]).add, [])
+  assert.deepEqual(Result.getOrThrow(previewBookmarks(data, [...before, ...preview.add])).add, [])
   assert.deepEqual(initialBank, before)
 })

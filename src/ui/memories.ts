@@ -1,6 +1,5 @@
 import type { Memory } from '../domain.ts'
-import type { previewBookmarks } from '../import.ts'
-type Incoming = ReturnType<typeof previewBookmarks>
+import type { BookmarkPreview as Incoming } from '../import.ts'
 type Row = Readonly<{ item: Memory; existing: Memory | undefined; kind: 'add' | 'same' | 'replace' }>
 export type Preview = ReturnType<typeof previewMemories>
 // Preserve every unchecked label and the order of existing memories.

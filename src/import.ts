@@ -1,4 +1,4 @@
-import { Data, Effect, FileSystem, Schema as S } from 'effect'
+import { Data, Effect, FileSystem, Result, Schema as S } from 'effect'
 import type { Memory, Mode } from './domain.ts'
 
 // Numeric modes in SDR++ frequency_manager. DSB and RAW have no lossless
@@ -8,18 +8,27 @@ const modes: readonly (Mode | undefined)[] = ['NFM', 'WFM', 'AM', undefined, 'US
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-export function previewBookmarks(data: unknown, bank: readonly Memory[]) {
-  if (!object(data)) throw Error('Expected an SDR++ frequency manager file')
+export class BookmarkError extends Data.TaggedError('BookmarkError')<{ message: string }> {}
+export type BookmarkPreview = {
+  readonly add: readonly Memory[]
+  readonly skipped: readonly { readonly name: string; readonly reason: string }[]
+}
+const invalid = (message: string) => Result.fail(new BookmarkError({ message }))
+export function previewBookmarks(
+  data: unknown,
+  bank: readonly Memory[]
+): Result.Result<BookmarkPreview, BookmarkError> {
+  if (!object(data)) return invalid('Expected an SDR++ frequency manager file')
   const groups = object(data.lists) ? Object.values(data.lists) : object(data.bookmarks) ? [data] : null
-  if (!groups) throw Error('Missing SDR++ lists or bookmarks')
+  if (!groups) return invalid('Missing SDR++ lists or bookmarks')
   const add: Memory[] = []
   const skipped: { name: string; reason: string }[] = []
   const names = new Set(bank.map((x) => x.name.toLowerCase()))
   const pairs = new Set(bank.map((x) => x.hz + '/' + x.mode))
   for (const group of groups) {
-    if (!object(group)) throw Error('Invalid SDR++ list')
+    if (!object(group)) return invalid('Invalid SDR++ list')
     const entries = group.bookmarks ?? group
-    if (!object(entries)) throw Error('Invalid SDR++ bookmarks')
+    if (!object(entries)) return invalid('Invalid SDR++ bookmarks')
     for (const [raw, value] of Object.entries(entries)) {
       const name = raw.trim()
       const reject = (reason: string) => skipped.push({ name, reason })
@@ -42,9 +51,9 @@ export function previewBookmarks(data: unknown, bank: readonly Memory[]) {
       }
     }
   }
-  return { add, skipped }
+  return Result.succeed({ add, skipped })
 }
-export class BookmarkError extends Data.TaggedError('BookmarkError')<{ message: string }> {}
+
 const decodeDocument = S.decodeUnknownEffect(S.fromJsonString(S.JsonObject))
 export const readBookmarks = Effect.fn('Bookmarks.read')(function* (
   path: string,
@@ -56,9 +65,5 @@ export const readBookmarks = Effect.fn('Bookmarks.read')(function* (
     return yield* new BookmarkError({ message: 'Expected a bookmark JSON file no larger than 4 MiB' })
   const text = yield* fs.readFileString(path)
   const document = yield* decodeDocument(text.replace(/^\uFEFF/, ''))
-  return yield* Effect.try({
-    try: () => previewBookmarks(document, bank),
-    catch: (e) => new BookmarkError({ message: e instanceof Error ? e.message : String(e) })
-  })
+  return yield* Effect.fromResult(previewBookmarks(document, bank))
 })
-export const parseBookmarks = (data: unknown): Memory[] => previewBookmarks(data, []).add

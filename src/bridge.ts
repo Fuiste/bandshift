@@ -1,7 +1,7 @@
 import { Schema as S } from 'effect'
 import { ClientCommand, type Command } from './domain.ts'
 import type { Control, Reply } from './contract.ts'
-import type { previewBookmarks } from './import.ts'
+import type { BookmarkPreview } from './import.ts'
 
 // The browser can only name existing recordings. File selection belongs to Electron.
 export const DesktopCommand = S.Union([
@@ -15,7 +15,7 @@ export type DesktopCommand = typeof DesktopCommand.Type
 export type DesktopReply<C extends DesktopCommand> = C extends Command
   ? Reply<C>
   : C extends { op: 'import' }
-    ? ReturnType<typeof previewBookmarks> | null
+    ? BookmarkPreview | null
     : C extends { op: 'browse' }
       ? string
       : C extends { op: 'preview' }
