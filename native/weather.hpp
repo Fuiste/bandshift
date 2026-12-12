@@ -51,7 +51,11 @@ class Tower {
     bool high = false;
 
     std::optional<Observation> slice(float level) {
-        if (!tick++) floor = level;
+        if (++tick <= 8) {
+            // Let the channel filter fill before estimating quiet power.
+            floor = peak = level;
+            return {};
+        }
         peak = std::max(level,peak*.992f);
         floor += (level < floor ? .12f : .001f)*(level-floor);
         float threshold = std::max({1e-6f, floor*(high ? 2.f : 3.f),

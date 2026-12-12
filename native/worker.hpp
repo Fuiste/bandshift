@@ -12,6 +12,7 @@
 #include "dsp.hpp"
 #include "adsb.hpp"
 #include "ais.hpp"
+#include "weather.hpp"
 
 namespace bandshift {
 
@@ -135,6 +136,7 @@ class Session {
     std::optional<Demodulator> demod;
     std::optional<AdsbDecoder> adsb;
     std::optional<AisDecoder> ais;
+    std::optional<weather::Tower> tower;
     std::array<int16_t,960> pcm{};
     size_t used = 0;
     std::vector<uint8_t> capture;
@@ -158,6 +160,7 @@ public:
         if (o.mode == Mode::NFM && (o.frequency == 161975000 ||
                 o.frequency == 162000000 || o.frequency == 162025000))
             ais.emplace(sampleRate, double(o.frequency) - o.offset);
+        if (o.mode == Mode::NFM && o.frequency == 433920000) tower.emplace(o.offset);
         if (record) capture.reserve(131072);
     }
 
@@ -179,6 +182,14 @@ public:
         }
         for (size_t i = 0; i < n; i+=2) {
             IQ x{(bytes[i]-127.5f)/128.f, (bytes[i+1]-127.5f)/128.f};
+            if (tower) {
+                if (auto obs = tower->push(x)) {
+                    emit(std::string("{\"type\":\"sensor\",\"protocol\":\"AcuRite 00592TXR\",\"id\":\"")
+                        + obs->channel + "-" + std::to_string(obs->id) + "\",\"celsius\":"
+                        + std::to_string(obs->tenths/10.) + ",\"humidity\":"
+                        + std::to_string(obs->humidity) + "}");
+                }
+            }
             if (fft.push(x)) {
                 Spectrum::Bins bins;
                 float peak = fft.read(bins);
