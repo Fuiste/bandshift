@@ -1,6 +1,6 @@
 import { createConnection } from 'node:net'
 import { Effect, Stream } from 'effect'
-import { NodeStream } from '@effect/platform-node'
+import * as NodeStream from '@effect/platform-node/NodeStream'
 import { attempt, failure, fault, type Fault } from './fault.ts'
 import type { Flight } from './domain.ts'
 import { tcpAddress } from './radio.ts'
