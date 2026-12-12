@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { crc32, deflateSync } from 'node:zlib'
+import { deflateSync } from 'node:zlib'
 
 const dataset = 'https://oceanwatch.pifsc.noaa.gov/erddap/griddap/ETOPO_2022_v1_15s.dods'
 // Check the source floats independently of any changes to NOAA's response headers.
@@ -92,7 +92,7 @@ function elevations() {
 // keep mountain ranges legible as the chart zooms out. Rectangular moving means
 // use a summed-area table, so no individual tiles have their own lighting.
 function relief(z) {
-  const pixels = Buffer.alloc((width + 1) * height)
+  const pixels = Buffer.alloc(width * height)
   const pitch = width + 1
   const sum = new Float64Array(pitch * (height + 1))
   for (let y = 0; y < height; y++) {
@@ -121,9 +121,8 @@ function relief(z) {
     const east = meters * Math.cos((lat * Math.PI) / 180)
     for (let x = 0; x < width; x++) {
       const i = y * width + x
-      const out = y * pitch + x + 1
       if (!z[i]) {
-        pixels[out] = 128
+        pixels[i] = 128
         continue
       }
       // In image coordinates increasing x/y means east/south. A slope rising
@@ -146,27 +145,14 @@ function relief(z) {
         108 * Math.tanh(3.2 * (dx + dy)) -
         (18 * slope) / (1 + slope) +
         14 * Math.min(1, z[i] / 2400)
-      pixels[out] = Math.max(0, Math.min(252, 4 * Math.round(shade / 4)))
+      pixels[i] = Math.max(0, Math.min(252, 4 * Math.round(shade / 4)))
     }
   }
   return pixels
 }
 
-// 8-bit grayscale PNG, no color conversion or profile.
-function u32(n) {
-  const data = Buffer.alloc(4)
-  data.writeUInt32BE(n)
-  return data
-}
-function chunk(tag, data) {
-  const contents = Buffer.concat([Buffer.from(tag), data])
-  return Buffer.concat([u32(data.length), contents, u32(crc32(contents))])
-}
-const png = Buffer.concat([
-  Buffer.from('89504e470d0a1a0a', 'hex'),
-  chunk('IHDR', Buffer.concat([u32(width), u32(height), Buffer.from([8, 0, 0, 0, 0])])),
-  chunk('IDAT', deflateSync(relief(elevations()), { level: 9 })),
-  chunk('IEND', Buffer.alloc(0))
-])
-writeFileSync(new URL('../src/ui/relief.png', import.meta.url), png)
-console.log('PNG bytes', png.length)
+// One unsigned byte per cell, row-major, north first. The worker unpacks
+// this directly without creating an RGBA texture or reading back from the GPU.
+const result = deflateSync(relief(elevations()), { level: 9 })
+writeFileSync(new URL('../src/ui/pnw.relief', import.meta.url), result)
+console.log('compressed relief bytes', result.length)
