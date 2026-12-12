@@ -89,7 +89,16 @@ test(
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const stop = yield* listen(ep, station)
+          // Match the real server, which immediately starts draining on shutdown.
+          const ready = yield* Deferred.make<void>()
+          const server = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const stop = yield* listen(ep, station)
+              yield* Deferred.succeed(ready, undefined)
+              yield* stop
+            })
+          ).pipe(Effect.forkScoped)
+          yield* Deferred.await(ready)
           const api = yield* StationClient
           const first = yield* Deferred.make<void>()
           const changed = yield* Deferred.make<void>()
@@ -111,7 +120,7 @@ test(
           assert.equal(events.events.length, 1)
           const done = yield* api.request({ op: 'shutdown' })
           assert.equal(done.running, false)
-          yield* stop
+          yield* Fiber.join(server)
           assert.match((yield* Fiber.join(stream)).message, /disconnected/)
         })
       ).pipe(Effect.provide(client))

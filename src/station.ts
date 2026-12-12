@@ -1,22 +1,17 @@
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
-import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
 import * as PubSub from 'effect/PubSub'
-import * as Queue from 'effect/Queue'
-import * as Ref from 'effect/Ref'
-
 import * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import {
   appendEntry,
-  decodeCommand,
   type Command,
   plan,
   transition,
@@ -25,9 +20,10 @@ import {
   type Flight,
   type Change
 } from './domain.ts'
-import type { Reply, Snapshot, StationEvent } from './contract.ts'
-import { consumeSbs, type FeedState } from './feed.ts'
-import { Fault, attempt, failure, fault } from './fault.ts'
+import type { Snapshot, StationEvent } from './contract.ts'
+import { consumeSbs } from './feed.ts'
+import { makeMailbox, type Notice } from './mailbox.ts'
+import { attempt, failure, fault } from './fault.ts'
 import { initial, observe, presentSample } from './observations.ts'
 import { history, Store, storeLayer, openCapture, sigmfCenter, utc, type Capture } from './store.ts'
 import { Radio, radioLayer, availability, sources, tcpAddress, type Link } from './radio.ts'
@@ -36,19 +32,6 @@ import { mergeFlights, updateTrack, type Sample } from './signal.ts'
 export type { Snapshot, StationEvent } from './contract.ts'
 export { Fault } from './fault.ts'
 export type Options = { dir: string; exe: string }
-
-type Request = {
-  kind: 'request'
-  command: Command
-  key: string
-  ack: Deferred.Deferred<Reply<Command>, Fault>
-}
-type Notice =
-  | Request
-  | { kind: 'sample'; epoch: number; sample: Sample }
-  | { kind: 'loss'; epoch: number; message: string }
-  | { kind: 'feed'; epoch: number; state: FeedState }
-  | { kind: 'flight'; epoch: number; report: Omit<Flight, 'seen'> }
 
 type Active = { scope: Scope.Closeable; link: Link; raw: boolean; token: { epoch: number } }
 type Recording = { scope: Scope.Closeable; writer: Capture }
@@ -74,11 +57,7 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
   const radio = yield* Radio
   const owner = yield* Effect.acquireRelease(Scope.make(), close)
   const events = yield* Effect.acquireRelease(PubSub.sliding<StationEvent>(256), PubSub.shutdown)
-  // Reserve capacity above the sample high-water mark for terminal notices.
-  const inbox = yield* Effect.acquireRelease(Queue.bounded<Notice>(1024), Queue.shutdown)
-  const shutdown = yield* Deferred.make<void>()
-  const terminated = yield* Deferred.make<void>()
-  const drops = yield* Ref.make(0)
+  const mailbox = yield* makeMailbox()
   const preRoll = history()
   const plans = new Map<string, Plan>()
   let active: Active | undefined
@@ -124,7 +103,7 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
       bursts: received.bursts.filter((x) => now - x.at < 90000),
       vessels: received.vessels.filter((x) => now - x.seen < 900000),
       sensors: received.sensors.filter((x) => now - x.seen < 900000),
-      drops: yield* Ref.get(drops)
+      drops: yield* mailbox.drops
     } satisfies Snapshot
   })
   const notify = Effect.flatMap(snapshot, (state) => publish({ type: 'status', state }))
@@ -139,12 +118,9 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
     const scope = yield* Scope.fork(owner)
     yield* consumeSbs(
       address,
-      (report) =>
-        Queue.sizeUnsafe(inbox) < 256
-          ? Queue.offer(inbox, { kind: 'flight', epoch: id, report }).pipe(Effect.asVoid)
-          : Ref.update(drops, (n) => n + 1),
+      (report) => mailbox.report(id, report),
       (state) => {
-        Queue.offerUnsafe(inbox, { kind: 'feed', epoch: id, state })
+        mailbox.offerUnsafe({ kind: 'feed', epoch: id, state })
       }
     ).pipe(
       Scope.provide(scope),
@@ -167,7 +143,7 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
   const clear = Effect.gen(function* () {
     received = initial
     preRoll.clear()
-    yield* Ref.set(drops, 0)
+    yield* mailbox.reset
   })
   const release = Effect.gen(function* () {
     const old = active
@@ -183,12 +159,12 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
     const lost = (message: string) => {
       if (failed) return
       failed = true
-      Queue.offerUnsafe(inbox, { kind: 'loss', epoch: token.epoch, message })
+      mailbox.offerUnsafe({ kind: 'loss', epoch: token.epoch, message })
     }
     const receive = (sample: Sample) => {
       if (failed) return
-      if (Queue.sizeUnsafe(inbox) >= 512) return lost('Receiver backlog exceeded, capture interrupted')
-      Queue.offerUnsafe(inbox, { kind: 'sample', epoch: token.epoch, sample })
+      if (!mailbox.offerUnsafe({ kind: 'sample', epoch: token.epoch, sample }))
+        lost('Receiver backlog exceeded, capture interrupted')
     }
     const device = devices.find((d) => 'rtl:' + d.index === cfg.source)
     const link = yield* radio.open(exe, cfg, store.value.inputs, device, raw, receive, lost).pipe(
@@ -312,7 +288,7 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
         yield* release
         error = null
         const reply = yield* commit({})
-        if (cmd.op === 'shutdown') yield* Deferred.succeed(shutdown, undefined)
+        if (cmd.op === 'shutdown') yield* mailbox.close
         return reply
       }
       case 'inputs': {
@@ -429,15 +405,6 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
 
   const dispatch = Effect.fnUntraced(function* (event: Notice) {
     switch (event.kind) {
-      case 'request': {
-        if (yield* Deferred.isDone(shutdown)) {
-          yield* Deferred.fail(event.ack, invalid('Station closing'))
-          return
-        }
-        const result = yield* Effect.exit(executeCommand(event.command, event.key))
-        yield* Deferred.done(event.ack, result)
-        return
-      }
       case 'flight':
         if (event.epoch === feedEpoch)
           external = updateTrack(
@@ -457,31 +424,8 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
     }
   })
   yield* Effect.addFinalizer(() => release.pipe(Effect.catch((e) => Effect.logError(e))))
-  yield* Queue.take(inbox).pipe(
-    Effect.flatMap(dispatch),
-    Effect.catch((e) => warn(e.message)),
-    Effect.forever,
-    Effect.ensuring(Deferred.succeed(terminated, undefined)),
-    Effect.forkScoped
-  )
-
-  const stopped = Deferred.await(terminated).pipe(
-    Effect.andThen(Effect.fail(invalid('Station closing')))
-  )
-  const submit = Effect.fn('Station.submit')(function* (input: unknown, key?: string) {
-    const command = yield* decodeCommand(input).pipe(Effect.mapError(fault('command')))
-    const ack = yield* Deferred.make<Reply<Command>, Fault>()
-    if ((yield* Deferred.isDone(shutdown)) || (yield* Deferred.isDone(terminated)))
-      return yield* invalid('Station closing')
-    if ((yield* Queue.size(inbox)) >= 256) return yield* invalid('Station busy')
-    yield* Queue.offer(inbox, { kind: 'request', command, key: key ?? randomUUID(), ack })
-    return yield* Effect.raceFirst(Deferred.await(ack), stopped)
-  })
-  function execute<C extends Command>(input: C, key?: string): Effect.Effect<Reply<C>, Fault>
-  function execute(input: unknown, key?: string): Effect.Effect<Reply<Command>, Fault>
-  function execute(input: unknown, key?: string) {
-    return submit(input, key)
-  }
+  yield* mailbox.run({ command: executeCommand, notice: dispatch, warn })
+  const { execute } = mailbox
   const status = execute({ op: 'status' })
   return {
     execute,
@@ -491,8 +435,8 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
       Effect.flatMap((state) => publish({ type: 'status', state })),
       Effect.ignore
     ),
-    drop: Ref.update(drops, (n) => n + 1),
-    shutdown: Deferred.await(shutdown).pipe(Effect.andThen(Effect.sleep(120)))
+    drop: mailbox.drop,
+    shutdown: mailbox.shutdown
   }
 })
 export class Station extends Context.Service<Station, Effect.Success<ReturnType<typeof makeStation>>>()(
