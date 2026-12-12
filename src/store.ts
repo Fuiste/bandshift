@@ -1,3 +1,5 @@
+import { captureFolder, wavHeader } from './captures.ts'
+export { captureFolder, wavHeader } from './captures.ts'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { attempt } from './fault.ts'
 import { EventsPage } from './contract.ts'
@@ -114,23 +116,6 @@ export class Store extends Context.Service<Store, Effect.Success<ReturnType<type
 ) {}
 export const storeLayer = (dir: string) => Layer.effect(Store, openStore(dir))
 
-export function wavHeader(length: number) {
-  const b = Buffer.alloc(44)
-  b.write('RIFF')
-  b.writeUInt32LE(length + 36, 4)
-  b.write('WAVEfmt ', 8)
-  b.writeUInt32LE(16, 16)
-  b.writeUInt16LE(1, 20)
-  b.writeUInt16LE(1, 22)
-  b.writeUInt32LE(audioRate, 24)
-  b.writeUInt32LE(audioRate * 2, 28)
-  b.writeUInt16LE(2, 32)
-  b.writeUInt16LE(16, 34)
-  b.write('data', 36)
-  b.writeUInt32LE(length, 40)
-  return b
-}
-export const captureFolder = (dir: string) => join(dir, 'captures')
 export const utc = (t: number) => new Date(t).toISOString().slice(11, 19)
 function createWriter(dir: string, c: Config, kind: Recording['kind'], started: number, center = c.hz) {
   const iq = kind === 'iq',
