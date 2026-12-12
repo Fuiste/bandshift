@@ -120,6 +120,71 @@ async function measure() {
   window.fixture.tracks(8, 130)
   await next()
   condition(find('.tracked') && find('.selected'), 'returning aircraft missing')
+
+  const range = () => find('[data-a="mapRange"]')
+  const localWidth = terrain.getBoundingClientRect().width
+  range().click()
+  await wait(350)
+  condition(range().classList.contains('on'), '200 NM range did not engage')
+  range().click()
+  await wait(350)
+  condition(
+    !range().classList.contains('on') &&
+      Math.abs(terrain.getBoundingClientRect().width / localWidth - 1) < 0.01,
+    'range toggle lost the previous local zoom'
+  )
+  range().click()
+  await wait(350)
+
+  function checkRegion() {
+    condition(range().classList.contains('on'), '200 NM zoom did not settle')
+    const plot = find('.map').getBoundingClientRect()
+    const atlas = find('.map > canvas.atlas')?.getBoundingClientRect()
+    condition(
+      atlas &&
+        atlas.left <= plot.left + 1 &&
+        atlas.top <= plot.top + 1 &&
+        atlas.right >= plot.right - 1 &&
+        atlas.bottom >= plot.bottom - 1,
+      'offline atlas does not cover the plot'
+    )
+    const radius = (Math.min(plot.width, plot.height) * 200) / 420
+    const axes = [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, 0]
+    ]
+    const errors = axes.map(([east, south], i) => {
+      const target = find('.map .contact[data-v="D1000' + i + '"]')
+      condition(target && !target.hidden, 'missing reference target ' + i)
+      const marker = target.getBoundingClientRect()
+      const x = marker.left + marker.width / 2 - plot.left - plot.width / 2
+      const y = marker.top + marker.height / 2 - plot.top - plot.height / 2
+      return Math.hypot(x - east * radius, y - south * radius)
+    })
+    const error = Math.max(...errors)
+    condition(error <= 1, 'regional alignment error ' + error + ' px')
+    return error
+  }
+
+  window.fixture.region(0)
+  await wait(350)
+  const repositioned = checkRegion()
+  const regional = await exercise(120, (i) => {
+    if (i % 30 === 0) zoom(i % 60 ? 0.5 : 2)
+    if (i % 10 === 4) window.fixture.region(i)
+  })
+  await wait(250)
+  const settled = checkRegion()
+  window.fixture.resize(width - 300, height - 70)
+  await wait(300)
+  const resized = checkRegion()
+  condition(
+    document.querySelectorAll('.map .contact:not([hidden])').length === 100,
+    'missing tracks inside 200 NM'
+  )
   const results = {
     width,
     height,
@@ -130,7 +195,9 @@ async function measure() {
     sizes: sizes.size,
     stale,
     retained,
-    dense
+    dense,
+    regional,
+    maxAlignmentErrorPx: +Math.max(repositioned, settled, resized).toFixed(3)
   }
   return results
 }
