@@ -102,6 +102,11 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
       )
   }
   setFeed(store.value.inputs.sbs)
+  if (store.revision === 0 && devices.length === 1) {
+    store.commit('input.detected', {
+      config: { ...store.value.config, source: 'rtl:' + devices[0]!.index }
+    })
+  }
   const snapshot = (): Snapshot => {
     const now = clock()
     return {

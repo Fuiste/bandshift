@@ -6,9 +6,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { runtime, type Snapshot, type Options } from '../src/station.ts'
 import type { Plan } from '../src/domain.ts'
 
-const create = (open: Options['open']) => {
+const create = (open: Options['open'], scan: Options['scan'] = async () => []) => {
   const dir = mkdtempSync(join(tmpdir(), 'bandshift-layer-'))
-  const r = runtime({ dir, exe: '-', scan: async () => [], send: () => {}, shutdown: () => {}, open })
+  const r = runtime({ dir, exe: '-', scan, send: () => {}, shutdown: () => {}, open })
   return {
     request: r.request,
     close: async () => {
@@ -17,6 +17,32 @@ const create = (open: Options['open']) => {
     }
   }
 }
+test('a sole RTL input is selected idle and raw capture stops the raw stream on close', async (t) => {
+  const requested: boolean[] = []
+  const s = create(
+    async (_exe, config, _input, _device, iq) => {
+      requested.push(iq)
+      return {
+        config,
+        name: 'test',
+        close: async () => {},
+        retune: async () => {
+          throw Error('raw mode change requires reopen')
+        }
+      }
+    },
+    async () => [{ index: 0, name: 'Test', serial: '1' }]
+  )
+  t.after(s.close)
+  const state = (await s.request({ op: 'status' })) as Snapshot
+  assert.equal(state.config.source, 'rtl:0')
+  assert.equal(state.running, false)
+  const p = (await s.request({ op: 'plan', config: {} })) as Plan
+  await s.request({ op: 'apply', id: p.id })
+  await s.request({ op: 'record', kind: 'iq' })
+  await s.request({ op: 'record', kind: 'stop' })
+  assert.deepEqual(requested, [false, true, false])
+})
 test('plans race on a revision, duplicate commands never retune and finalizers release once', async (t) => {
   let opens = 0,
     closes = 0
