@@ -72,7 +72,9 @@ void capture(const Options& o) {
             if (!*frequency) break;
             session->finish();
             auto verified = rx.retune(*frequency);
-            session = std::make_unique<Session>(o);
+            auto updated = o;
+            updated.frequency = verified;
+            session = std::make_unique<Session>(updated);
             emit("{\"type\":\"tuned\",\"frequency\":" + std::to_string(verified) + "}");
         }
         auto n = rx.read(block.data(),block.size());

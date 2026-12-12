@@ -11,6 +11,7 @@
 #include <optional>
 #include "dsp.hpp"
 #include "adsb.hpp"
+#include "ais.hpp"
 
 namespace bandshift {
 
@@ -133,6 +134,7 @@ class Session {
     Spectrum fft;
     std::optional<Demodulator> demod;
     std::optional<AdsbDecoder> adsb;
+    std::optional<AisDecoder> ais;
     std::array<int16_t,960> pcm{};
     size_t used = 0;
     std::vector<uint8_t> capture;
@@ -153,6 +155,9 @@ public:
     explicit Session(const Options& o) : record(o.iq) {
         if (o.mode == Mode::ADSB) adsb.emplace();
         else if (o.mode != Mode::IQ) demod.emplace(o.mode, o.width, o.offset, o.squelch);
+        if (o.mode == Mode::NFM && (o.frequency == 161975000 ||
+                o.frequency == 162000000 || o.frequency == 162025000))
+            ais.emplace(sampleRate, double(o.frequency) - o.offset);
         if (record) capture.reserve(131072);
     }
 
@@ -160,6 +165,9 @@ public:
         check(n%2 == 0, "truncated iq sample");
         if (adsb) adsb->push(bytes, n, [](const std::string& json) {
             emit("{\"type\":\"adsb\"," + json.substr(1));
+        });
+        if (ais) ais->push(bytes, n, [](const std::string& json) {
+            emit("{\"type\":\"ais\"," + json.substr(1));
         });
         if (record) {
             for (size_t pos = 0; pos < n;) {
