@@ -7,7 +7,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { defaultConfig, defaults } from '../src/domain.ts'
-import { connectRadio, sources, tcpSettings } from '../src/radio.ts'
+import { Effect, Exit, Scope } from 'effect'
+import { connectRadio as acquire, sources, tcpSettings } from '../src/radio.ts'
+
+// Tests act as the owner of a receiver scope, just like a tuning session.
+async function connectRadio(...args: Parameters<typeof acquire>) {
+  const scope = Scope.makeUnsafe()
+  const close = () => Effect.runPromise(Scope.close(scope, Exit.void))
+  try {
+    const link = await Effect.runPromise(acquire(...args).pipe(Scope.provide(scope)))
+    return { ...link, close }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
 
 const exe = join(import.meta.dirname, '..', 'dist', 'bin', 'bandshift-dsp.exe')
 const native = {

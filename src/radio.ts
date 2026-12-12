@@ -1,13 +1,14 @@
+import { Context, Deferred, Effect, Layer, Schema as S, Stream, type Scope } from 'effect'
+import * as NodeStream from '@effect/platform-node/NodeStream'
+import { attempt, failure, fault, reason, type Fault } from './fault.ts'
+export { reason } from './fault.ts'
 import { spawn, execFile } from 'node:child_process'
 import { existsSync, createReadStream, statSync } from 'node:fs'
 import { isAbsolute, join, basename } from 'node:path'
 import { createConnection } from 'node:net'
 import { createInterface } from 'node:readline'
-import { once } from 'node:events'
-import { promisify } from 'node:util'
-import { setTimeout as delay } from 'node:timers/promises'
 import type { Writable } from 'node:stream'
-import { type Config, type Inputs, type Source, rate } from './domain.ts'
+import { type Config, type Inputs, type Source, Flight, Vessel, Sensor, rate } from './domain.ts'
 import { bench, type Sample } from './signal.ts'
 
 const first = (paths: (string | undefined)[]) =>
@@ -27,20 +28,32 @@ export const libraries = () => ({
     join(process.env.ProgramFiles ?? '', 'PothosSDR', 'bin', 'SoapySDR.dll')
   ])
 })
-export type RtlDevice = { name: string; index: number; serial: string }
-export async function enumerate(exe: string): Promise<RtlDevice[]> {
+
+const device = S.Struct({ name: S.String, index: S.Int, serial: S.String })
+export type RtlDevice = typeof device.Type
+const decodeDevices = S.decodeUnknownSync(S.Array(device))
+export const enumerate = Effect.fn('Radio.enumerate')(function* (exe: string) {
   const lib = libraries().rtl
   if (!lib || !existsSync(exe)) return []
-  const { stdout } = await promisify(execFile)(exe, ['--list', '--source', 'rtl', '--dll', lib], {
-    windowsHide: true,
-    timeout: 6000
+  const text = yield* Effect.callback<string, Fault>((resume, signal) => {
+    execFile(
+      exe,
+      ['--list', '--source', 'rtl', '--dll', lib],
+      { windowsHide: true, timeout: 6000, signal },
+      (error, stdout) => {
+        resume(error ? Effect.fail(fault('driver')(error)) : Effect.succeed(stdout))
+      }
+    )
   })
-  return stdout
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => JSON.parse(line))
-    .filter((r) => r.type === 'device')
-}
+  return yield* attempt('driver', () =>
+    decodeDevices(
+      text
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+    )
+  )
+})
 export function sources(input: Inputs, devices: readonly RtlDevice[]): Source[] {
   const demo = { rate, hf: true, available: true, min: 100000, max: 4200000000 }
   const file = existsSync(input.file)
@@ -103,14 +116,13 @@ export function sources(input: Inputs, devices: readonly RtlDevice[]): Source[] 
     { ...demo, id: 'demo', name: 'Demo', model: 'Signal generator', driver: 'Synthetic', type: 'Bench' }
   ]
 }
+
 export type Link = Readonly<{
   name: string
   config: Config
-  close: () => Promise<void>
-  retune?: (hz: number) => Promise<void>
+  retune?: (hz: number) => Effect.Effect<void, Fault>
 }>
-type Deliver = (event: Sample) => void
-export const reason = (e: unknown) => (e instanceof Error ? e.message : String(e))
+type Deliver = (sample: Sample) => void
 function replaySize(file: string) {
   const stat = statSync(file)
   if (!stat.isFile() || stat.size % 2)
@@ -122,26 +134,45 @@ function replaySize(file: string) {
     )
   return stat.size
 }
-async function fileFeed(file: string, size: number, dest: Writable, signal: AbortSignal) {
+
+// The callback waits for the pipe to flush this block, bounding queued I/Q.
+const write = (target: Writable, data: Buffer | string) =>
+  Effect.callback<void, Fault>((resume) => {
+    try {
+      target.write(data, (error) => resume(error ? Effect.fail(fault('driver')(error)) : Effect.void))
+    } catch (error) {
+      resume(Effect.fail(fault('driver')(error)))
+    }
+  })
+
+const fileFeed = Effect.fn('Radio.replay')(function* (file: string, size: number, dest: Writable) {
+  const fileStream = yield* attempt('driver', () =>
+    createReadStream(file, { highWaterMark: 96000, end: size - 1 })
+  )
   let total = 0,
     bytes = 0,
     origin = performance.now()
-  // A capture boundary is a discontinuity. Never wrap the decoder's state
-  // across EOF, and ignore any new samples appended while replaying.
-  for await (const data of createReadStream(file, { highWaterMark: 96000, end: size - 1, signal })) {
-    if (signal.aborted) return
-    if (!dest.write(data)) await once(dest, 'drain', { signal })
-    total += data.length
-    bytes += data.length
-    const wait = origin + (bytes * 500) / rate - performance.now()
-    if (wait > 0) await delay(wait, null, { signal })
-    if (wait < -250) {
-      origin = performance.now()
-      bytes = 0
-    }
-  }
-  if (total !== size) throw Error('Replay file was truncated during playback.')
-}
+  yield* NodeStream.fromReadable<Buffer, Fault>({
+    evaluate: () => fileStream,
+    onError: fault('driver'),
+    chunkSize: 1
+  }).pipe(
+    Stream.runForEach((data) =>
+      Effect.gen(function* () {
+        yield* write(dest, data)
+        total += data.length
+        bytes += data.length
+        const wait = origin + (bytes * 500) / rate - performance.now()
+        if (wait > 0) yield* Effect.sleep(wait)
+        if (wait < -250) {
+          origin = performance.now()
+          bytes = 0
+        }
+      })
+    )
+  )
+  if (total !== size) return yield* failure('driver', 'Replay file was truncated during playback.')
+})
 export const tcpAddress = (addr: string) => {
   const m = /^([a-z0-9.-]+):(\d{1,5})$/i.exec(addr)
   if (!m || !Number(m[2]) || Number(m[2]) > 65535) throw Error('Use a hostname:port or IPv4:port.')
@@ -163,8 +194,9 @@ export const tcpSettings = (c: Config) => {
     })
   )
 }
-async function remoteFeed(c: Config, tcp: string, dest: Writable, signal: AbortSignal) {
-  const socket = createConnection({ ...tcpAddress(tcp), signal })
+
+const remoteFeed = Effect.fn('Radio.tcp')(function* (c: Config, tcp: string, dest: Writable) {
+  const socket = yield* attempt('driver', () => createConnection(tcpAddress(tcp)))
   socket.setTimeout(5000, () => socket.destroy(new Error('rtl_tcp timed out')))
   const head = Buffer.alloc(12)
   const settleMs = 100
@@ -172,207 +204,248 @@ async function remoteFeed(c: Config, tcp: string, dest: Writable, signal: AbortS
     discarded = 0,
     settleUntil = 0,
     settleBytes = 0
-  for await (let data of socket) {
-    if (received < head.length) {
-      const taken = data.copy(head, received)
-      received += taken
-      if (received < head.length) continue
-      if (!head.subarray(0, 4).equals(Buffer.from('RTL0'))) throw Error('Expected an rtl_tcp header')
-      socket.write(tcpSettings(c))
-      // Everything in this read predates our tuning request. Also discard
-      // 100 ms of incoming samples and any backlog received in that time.
-      // rtl_tcp never confirms when the requested center takes effect.
-      discarded = data.length - taken
-      settleBytes = discarded + (2 * rate * settleMs) / 1000
-      settleUntil = performance.now() + settleMs
-      continue
-    }
-    if (settleUntil) {
-      const offset = discarded
-      discarded += data.length
-      if (discarded <= settleBytes || performance.now() < settleUntil) continue
-      // A TCP read can end between I and Q. Resume on an even byte.
-      const first = Math.max(offset, settleBytes)
-      const skip = first + (first % 2) - offset
-      if (skip === data.length) continue
-      data = data.subarray(skip)
-      settleUntil = 0
-    }
-    if (!dest.write(data)) await once(dest, 'drain', { signal })
-  }
-  if (!signal.aborted) throw Error('rtl_tcp disconnected')
-}
-export async function connectRadio(
+
+  yield* NodeStream.fromReadable<Buffer, Fault>({
+    evaluate: () => socket,
+    onError: fault('driver'),
+    chunkSize: 1
+  }).pipe(
+    Stream.runForEach((data) =>
+      Effect.gen(function* () {
+        if (received < head.length) {
+          const taken = data.copy(head, received)
+          received += taken
+          if (received < head.length) return
+          if (!head.subarray(0, 4).equals(Buffer.from('RTL0')))
+            return yield* failure('driver', 'Expected an rtl_tcp header')
+          yield* write(socket, tcpSettings(c))
+          // Everything in this read predates our tuning request. Also discard
+          // 100 ms of incoming samples and any backlog received in that time.
+          // rtl_tcp never confirms when the requested center takes effect.
+          discarded = data.length - taken
+          settleBytes = discarded + (2 * rate * settleMs) / 1000
+          settleUntil = performance.now() + settleMs
+          return
+        }
+        if (settleUntil) {
+          const offset = discarded
+          discarded += data.length
+          if (discarded <= settleBytes || performance.now() < settleUntil) return
+          // A TCP read can end between I and Q. Resume on an even byte.
+          const first = Math.max(offset, settleBytes)
+          const skip = first + (first % 2) - offset
+          if (skip === data.length) return
+          data = data.subarray(skip)
+          settleUntil = 0
+        }
+
+        yield* write(dest, data)
+      })
+    )
+  )
+  return yield* failure('driver', 'rtl_tcp disconnected')
+})
+
+const readMessage = S.decodeUnknownSync(
+  S.Union([
+    S.Struct({
+      type: S.Literal('ready'),
+      name: S.String,
+      frequency: S.Int,
+      sampleRate: S.Int,
+      gain: S.Union([S.Finite, S.Literal('auto'), S.Null])
+    }),
+    S.Struct({ type: S.Literal('tuned'), frequency: S.Int }),
+    S.Struct({ type: S.Literal('error'), message: S.String }),
+    S.Struct({ type: S.Literal('spectrum'), bins: S.String, peak: S.Finite }),
+    S.Struct({ type: S.Literal('audio'), pcm: S.String }),
+    S.Struct({ type: S.Literal('iq'), data: S.String }),
+    S.Struct({ ...Flight.fields, seen: S.optional(S.Finite), type: S.Literal('adsb') }),
+    S.Struct({ ...Vessel.fields, seen: S.optional(S.Finite), type: S.Literal('ais') }),
+    S.Struct({ ...Sensor.fields, seen: S.optional(S.Finite), type: S.Literal('sensor') })
+  ])
+)
+
+type Driver = (
   exe: string,
   c: Config,
   input: Inputs,
   device: RtlDevice | undefined,
   iq: boolean,
   deliver: Deliver,
-  failed: (msg: string) => void
-): Promise<Link> {
-  if (c.source === 'demo') {
-    if (iq) throw Error('The demo generates spectra, not raw samples.')
-    const stop = bench(c, deliver)
-    return { name: 'Signal generator', config: c, close: async () => stop() }
-  }
-  const driver = c.source.startsWith('rtl:') ? 'rtl' : c.source === 'soapy' ? 'soapy' : 'stdin'
-  const lib = driver === 'stdin' ? null : libraries()[driver]
-  if (driver !== 'stdin' && !lib) throw Error('No driver library found.')
-  if (driver === 'rtl' && !device) throw Error('Receiver missing. Rescan and select a receiver.')
-  const size = c.source === 'file' ? replaySize(input.file) : undefined
-  const args = [
-    '--source',
-    driver,
-    '--mode',
-    c.mode,
-    '--freq',
-    String(c.hz),
-    '--bandwidth',
-    String(c.bw),
-    '--direct',
-    c.direct ? '2' : '0',
-    '--gain',
-    c.gain === null ? 'auto' : String(c.gain),
-    '--squelch',
-    String(c.squelch)
-  ]
-  if (lib) args.push('--dll', lib)
-  if (device && driver === 'rtl') args.push('--index', String(device.index), '--serial', device.serial)
-  if (driver === 'soapy') args.push('--args', input.soapy)
-  if (c.source === 'file') args.push('--offset', String(c.hz - input.fileHz))
-  if (iq) args.push('--iq')
-  const proc = spawn(exe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
-  const abort = new AbortController()
-  let closing = false,
-    ready = false,
-    replayEnded = false,
-    exited = false,
-    last = '',
-    error = '',
-    reported = false
-  const opened = Promise.withResolvers<Link>()
-  const finished = Promise.withResolvers<void>()
-  let tuned: ReturnType<typeof Promise.withResolvers<number>> | undefined
-  function fault(msg: string) {
-    if (closing || reported) return
-    reported = true
-    error = msg
-    if (!ready) opened.reject(new Error(msg))
-    else failed(msg)
-    tuned?.reject(new Error(msg))
-    void close()
-  }
-  async function close() {
-    if (!closing) {
-      closing = true
-      abort.abort()
-      if (!exited) {
-        if (driver !== 'stdin') proc.stdin.write('stop\n')
-        proc.stdin.end()
-        const kill = setTimeout(() => proc.kill(), 1500)
-        await finished.promise
-        clearTimeout(kill)
-      }
+  failed: (message: string) => void
+) => Effect.Effect<Link, Fault, Scope.Scope>
+
+export const connectRadio: Driver = Effect.fn('Radio.open')(
+  function* (exe, c, input, device, iq, deliver, failed) {
+    if (c.source === 'demo') {
+      if (iq) return yield* failure('driver', 'The demo generates spectra, not raw samples.')
+      const tick = bench(c, deliver)
+      yield* Effect.sleep(20).pipe(Effect.andThen(Effect.sync(tick)), Effect.forever, Effect.forkScoped)
+      return { name: 'Signal generator', config: c }
     }
-    await finished.promise
-  }
-  async function retune(hz: number) {
-    tuned = Promise.withResolvers<number>()
-    const ack = tuned,
-      timeout = setTimeout(() => ack.reject(new Error('Missing retune acknowledgement')), 2500)
-    proc.stdin.write('freq ' + hz + '\n')
-    try {
-      if ((await ack.promise) !== hz) throw Error('Tuning mismatch')
-    } finally {
-      clearTimeout(timeout)
-      tuned = undefined
+    const driver = c.source.startsWith('rtl:') ? 'rtl' : c.source === 'soapy' ? 'soapy' : 'stdin'
+    const lib = driver === 'stdin' ? null : libraries()[driver]
+    if (driver !== 'stdin' && !lib) return yield* failure('driver', 'No driver library found.')
+    if (driver === 'rtl' && !device)
+      return yield* failure('driver', 'Receiver missing. Rescan and select a receiver.')
+    const size =
+      c.source === 'file' ? yield* attempt('driver', () => replaySize(input.file)) : undefined
+    const args = [
+      '--source',
+      driver,
+      '--mode',
+      c.mode,
+      '--freq',
+      String(c.hz),
+      '--bandwidth',
+      String(c.bw),
+      '--direct',
+      c.direct ? '2' : '0',
+      '--gain',
+      c.gain === null ? 'auto' : String(c.gain),
+      '--squelch',
+      String(c.squelch)
+    ]
+    if (lib) args.push('--dll', lib)
+    if (device && driver === 'rtl')
+      args.push('--index', String(device.index), '--serial', device.serial)
+    if (driver === 'soapy') args.push('--args', input.soapy)
+    if (c.source === 'file') args.push('--offset', String(c.hz - input.fileHz))
+    if (iq) args.push('--iq')
+
+    const opened = yield* Deferred.make<Link, Fault>()
+    const finished = yield* Deferred.make<void>()
+    let tuning: Deferred.Deferred<number, Fault> | undefined
+    let closing = false,
+      reported = false,
+      ended = false,
+      last = ''
+    let identity: Link | undefined
+
+    // Native callbacks only complete Deferreds or enqueue events. All worker
+    // ownership, timeouts and input fibers belong to this receiver scope.
+    function lost(message: string) {
+      if (closing || reported) return
+      reported = true
+      const error = Effect.fail(failure('driver', message))
+      if (!Deferred.doneUnsafe(opened, error)) failed(message)
+      if (tuning) Deferred.doneUnsafe(tuning, error)
     }
-  }
-  proc.on('error', (e) => fault(e.message))
-  proc.stdin.on('error', (e) => fault(e.message))
-  proc.stderr.on('data', (d) => {
-    last = (last + d.toString()).slice(-400)
-  })
-  proc.on('close', (code) => {
-    exited = true
-    finished.resolve()
-    // Child close follows stdout drain, including final partial I/Q and PCM.
-    if (replayEnded && ready && code === 0) {
-      if (!closing && !reported) failed('Replay complete')
-      return
-    }
-    fault(error || last.trim() || 'DSP exited ' + code)
-  })
-  const lines = createInterface({ input: proc.stdout })
-  lines.on('error', (e) => fault(e.message))
-  let identity: Link | undefined
-  lines.on('line', (line) => {
-    if (closing) return
-    try {
-      const m = JSON.parse(line)
-      switch (m.type) {
-        case 'error':
-          fault(m.message)
-          return
-        case 'ready': {
-          if (m.frequency !== c.hz || m.sampleRate !== rate) throw Error('Device settings mismatch')
-          const config = {
-            ...c,
-            gain: driver !== 'stdin' && typeof m.gain === 'number' ? m.gain : c.gain
+    const proc = yield* Effect.acquireRelease(
+      attempt('driver', () => {
+        const child = spawn(exe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+        child.on('error', (e) => lost(e.message))
+        child.stdin.on('error', (e) => lost(e.message))
+        child.stderr.on('data', (data) => {
+          last = (last + data.toString()).slice(-400)
+        })
+        child.once('close', (code) => {
+          Deferred.doneUnsafe(finished, Effect.void)
+          if (ended && code === 0) lost('Replay complete')
+          else lost(last.trim() || 'DSP exited ' + code)
+        })
+        return child
+      }),
+      (child) =>
+        Effect.gen(function* () {
+          closing = true
+          if (Deferred.isDoneUnsafe(finished)) return
+          if (!child.stdin.writableEnded) child.stdin.end(driver === 'stdin' ? '' : 'stop\n')
+          const done = yield* Deferred.await(finished).pipe(Effect.timeoutOption(1500))
+          if (done._tag === 'None') {
+            child.kill()
+            yield* Deferred.await(finished).pipe(Effect.timeoutOption(1500))
           }
-          identity = {
-            name: driver === 'stdin' ? (c.source === 'tcp' ? tcpLabel : 'I/Q file') : m.name,
-            config,
-            close,
-            retune: driver === 'stdin' ? undefined : retune
-          }
-          return
-        }
-        case 'tuned':
-          tuned?.resolve(m.frequency)
-          return
-        case 'spectrum':
-          if (!ready && identity) {
-            ready = true
-            opened.resolve(identity)
-          }
-          deliver({ type: 'spectrum', bins: Buffer.from(m.bins, 'base64'), peak: m.peak })
-          return
-        case 'audio':
-          deliver({ type: 'audio', pcm: Buffer.from(m.pcm, 'base64') })
-          return
-        case 'iq':
-          deliver({ type: 'iq', data: Buffer.from(m.data, 'base64') })
-          return
-        case 'adsb':
-        case 'ais':
-        case 'sensor':
-          deliver(m)
-          return
-      }
-    } catch (e) {
-      fault(reason(e))
-    }
-  })
-  if (driver === 'stdin') {
-    const feed =
-      size === undefined
-        ? remoteFeed(c, input.tcp, proc.stdin, abort.signal)
-        : fileFeed(input.file, size, proc.stdin, abort.signal).then(() => {
-            if (abort.signal.aborted) return
-            replayEnded = true
-            proc.stdin.end()
+        })
+    )
+    const retune = Effect.fn('Radio.retune')(function* (hz: number) {
+      const ack = yield* Deferred.make<number, Fault>()
+      tuning = ack
+      try {
+        yield* write(proc.stdin, 'freq ' + hz + '\n')
+        const actual = yield* Deferred.await(ack).pipe(
+          Effect.timeoutOrElse({
+            duration: 2500,
+            orElse: () => Effect.fail(failure('driver', 'Missing retune acknowledgement'))
           })
-    feed.catch((e) => fault(reason(e)))
+        )
+        if (actual !== hz) return yield* failure('driver', 'Tuning mismatch')
+      } finally {
+        tuning = undefined
+      }
+    })
+    const lines = createInterface({ input: proc.stdout })
+    lines.on('error', (e) => lost(e.message))
+    lines.on('line', (line) => {
+      if (closing || reported) return
+      try {
+        const m = readMessage(JSON.parse(line))
+        switch (m.type) {
+          case 'error':
+            return lost(m.message)
+          case 'ready':
+            if (m.frequency !== c.hz || m.sampleRate !== rate) return lost('Device settings mismatch')
+            identity = {
+              name: driver === 'stdin' ? (c.source === 'tcp' ? tcpLabel : 'I/Q file') : m.name,
+              config: {
+                ...c,
+                gain: driver !== 'stdin' && typeof m.gain === 'number' ? m.gain : c.gain
+              },
+              retune: driver === 'stdin' ? undefined : retune
+            }
+            return
+          case 'tuned':
+            if (tuning) Deferred.doneUnsafe(tuning, Effect.succeed(m.frequency))
+            return
+          case 'spectrum':
+            if (!identity) return lost('Spectrum before device identification')
+            if (!Deferred.isDoneUnsafe(opened)) Deferred.doneUnsafe(opened, Effect.succeed(identity))
+            return deliver({ ...m, bins: Buffer.from(m.bins, 'base64') })
+          case 'audio':
+            return deliver({ ...m, pcm: Buffer.from(m.pcm, 'base64') })
+          case 'iq':
+            return deliver({ ...m, data: Buffer.from(m.data, 'base64') })
+          case 'adsb':
+          case 'ais':
+          case 'sensor':
+            return deliver(m)
+        }
+      } catch (error) {
+        lost(reason(error))
+      }
+    })
+    if (driver === 'stdin') {
+      const stream =
+        size === undefined
+          ? remoteFeed(c, input.tcp, proc.stdin)
+          : fileFeed(input.file, size, proc.stdin).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  ended = true
+                  proc.stdin.end()
+                })
+              )
+            )
+      yield* stream.pipe(
+        Effect.catch((e) => Effect.sync(() => lost(e.message))),
+        Effect.forkScoped
+      )
+    }
+    return yield* Deferred.await(opened).pipe(
+      Effect.timeoutOrElse({
+        duration: 9000,
+        orElse: () => Effect.fail(failure('driver', 'Timeout waiting for the first spectrum frame.'))
+      })
+    )
   }
-  const timer = setTimeout(() => fault('Timeout waiting for the first spectrum frame.'), 9000)
-  try {
-    return await opened.promise
-  } catch (e) {
-    await close()
-    throw e
-  } finally {
-    clearTimeout(timer)
+)
+
+export class Radio extends Context.Service<
+  Radio,
+  {
+    readonly open: Driver
+    readonly scan: (exe: string) => Effect.Effect<readonly RtlDevice[], Fault>
   }
-}
+>()('bandshift/Radio') {}
+export const radioLayer = Layer.succeed(Radio, { open: connectRadio, scan: enumerate })

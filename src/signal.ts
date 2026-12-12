@@ -124,7 +124,7 @@ export function bench(c: Config, deliver: (s: Sample) => void) {
       return Math.exp(-Math.pow(distance, 4)) * (0.91 + 0.09 * Math.cos(distance * 10)) * p
     })
   )
-  const timer = setInterval(() => {
+  return () => {
     if (c.job === 'listen') {
       const pcm = Buffer.alloc(1920)
       for (let i = 0; i < 960; i++) {
@@ -166,6 +166,5 @@ export function bench(c: Config, deliver: (s: Sample) => void) {
       deliver({ type: 'spectrum', bins, peak: decibels(Math.max(...bins)) })
     }
     tick++
-  }, 20)
-  return () => clearInterval(timer)
+  }
 }
