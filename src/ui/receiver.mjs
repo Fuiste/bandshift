@@ -35,6 +35,11 @@ export function footer(s) {
     ${btn('page',pageFor(r.job),(s.recording ? dot+' REC · ':'')+jobs[r.job]+' / '+mhz(r.hz)+' MHz '+r.mode+icon('right',14),'View active receiver','now')}
     ${btn('dialog','shortcuts','<kbd>?</kbd> Shortcuts','','help')}</footer>`
 }
+const bandwidths = {
+  WFM:[50000,100000,150000,180000,200000], NFM:[4000,6250,12500,25000,32000],
+  AM:[2000,5000,6000,9000,10000,12000,20000,32000],
+  USB:[500,1200,2400,2700,3000,6000,12000], LSB:[500,1200,2400,2700,3000,6000,12000], CW:[100,250,500,1000,2000,4000]
+}
 function side(s) {
   const d = source(s), r = s.config
   const gainSupported = d && d.id !== 'demo' && d.id !== 'file' && !r.direct
@@ -48,9 +53,9 @@ function side(s) {
     <section class="front">
       <div class="section"><h2>${icon('config',17)}Receiver</h2><small>${path} · ${(d?.rate ?? 0)/1e6} MS/s</small></div>
       <div class="modes">${modes.map(m => btn('mode',m,m,m,r.mode === m ? 'active' : '')).join('')}</div>
-      <div class="options">${selectBox('bw','Bandwidth',r.mode === 'WFM' ? [100000,150000,180000,200000] : [500,2400,2700,6000,9000,12500,25000],r.bw)}${selectBox('step','Step',[10,100,1000,5000,10000,12500,25000,50000,100000,200000],r.step)}</div>
+      <div class="options">${selectBox('bw','Bandwidth',bandwidths[r.mode],r.bw)}${selectBox('step','Step',[10,100,1000,5000,10000,12500,25000,50000,100000,200000],r.step)}</div>
       <div class="gain">${range('gain','RF gain',r.gain ?? 0,0,49.6,'dB',.1,gainOff)}${auto}</div>
-      ${range('squelch','Squelch',r.squelch,-110,-10,'dB')}
+      ${range('squelch','Squelch',r.squelch,-128,0,'dB')}
     </section>
     <section class="memory"><div class="section"><h2>${icon('save',17)}Memories <em>${pad(s.bank.length)}</em></h2>
     ${btn('dialog','memory',icon('plus',18),'Add frequency to memories')}</div>
@@ -119,3 +124,4 @@ export function receiver(s,v,audio) {
     <div class="scope"><canvas id="spectrum" aria-label="Spectrum and waterfall. Select to tune."></canvas><div class="cursor"></div>${standby}</div>
     ${transport(s,audio)}</article>${side(s)}</main>`
 }
+

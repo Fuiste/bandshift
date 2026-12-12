@@ -1,0 +1,62 @@
+import { pages, modes, jobs, source, mhz } from './model.mjs'
+import { btn, esc } from './receiver.mjs'
+
+const actions = body => '<div class="actions">'+btn('close','','Cancel','','subtle')+body+'</div>'
+const submit = label => actions('<button class="primary" type="submit">'+label+'</button>')
+const modal = (title, body) => `<div class="section"><h2>${title}</h2>${btn('close','',icon('close',18),'Close')}</div>${body}`
+const form = (id, body, label) => '<main><form id="'+id+'">'+body+submit(label)+'</form></main>'
+const frequency = (hz,name='freq') => `<label><small>Frequency / MHz</small><input name="${name}" type="number" min=".000001" max="4200" required step=".000001" value="${mhz(hz)}" autofocus></label>`
+const text = (label,name,value,max) => `<label><small>${label}</small><input name="${name}" maxlength="${max}" value="${esc(value)}"></label>`
+
+export function popup(s, dialog) {
+  const r=s.config,d=source(s)
+  switch (dialog.kind) {
+    case 'handoff': {
+      const { config:to, impacts }=dialog.plan
+      const target=s.sources.find(src=>src.id===to.source)
+      return modal('Receiver handoff',`<main><small>${esc(d?.name??r.source)} / ${jobs[r.job]} · ${mhz(r.hz)} MHz</small>
+        <h3>Switch to ${mhz(to.hz)} MHz?</h3><p>${esc(impacts.join(' '))}</p>
+        <small>${esc(target?.name??to.source)} · ${jobs[to.job]} / ${to.mode} ${to.direct?'· Direct Q':''}</small>
+        ${actions(btn('accept','',icon('swap',17)+' Switch receiver','','primary'))}</main>`)
+    }
+    case 'stop':return modal('Stop receiver',`<main><h3>Release ${esc(d?.name??r.source)}?</h3>
+      <p>This stops ${jobs[r.job]} for all clients.${s.recording?' The current recording will end.':''}</p>${actions(btn('stop','','Stop receiver','','primary'))}</main>`)
+    case 'iq':return modal('Record raw I/Q',`<main><h3>${mhz(r.hz)} MHz</h3><p>Raw samples use about 288 MB per minute at 2.4 MS/s. The station continues recording when this window closes.</p>
+      ${actions(btn('record','iq','Start I/Q recording','','primary'))}</main>`)
+    case 'sources':return modal('Station / input sources',
+      s.sources.map(src=>btn('source',src.id,`<span><strong>${esc(src.name)} · ${esc(src.model)}</strong>
+        <small>${esc(src.type)} / ${esc(src.driver)} / ${src.rate/1e6} MS/s${src.available?'':' · unavailable'}</small></span>`+icon(src.id===r.source?'check':'right'),
+        src.name,'item '+(src.id===r.source?'selected':''),!src.available||src.id===r.source&&s.running)).join('')+
+      (r.source.startsWith('rtl:')?btn('direct','','Direct Q sampling <kbd>'+(r.direct?'On':'Off')+'</kbd>','','item',r.hz<24000000||r.hz>28800000):'')+
+      btn('dialog','inputs','Configure network, SoapySDR or file '+icon('right',16),'','item')+
+      `<main><small>${esc(s.error??(s.running?'Active · '+jobs[r.job]:'Selecting an input starts the receiver'))}</small>
+        <div class="actions">${btn('rescan','',icon('restore',15)+' Rescan','','outlined')}${btn('power','',s.running?'Stop receiver':'Start receiver','','primary')}</div></main>`)
+    case 'inputs':return modal('Input settings',form('inputs',
+      text('rtl_tcp · host:port','tcp',s.inputs.tcp,255)+text('SoapySDR · device arguments','soapy',s.inputs.soapy,512)+
+      `<div class="chooser">${text('Raw I/Q · UC8, 2.4 MS/s','file',s.inputs.file,2048)}${btn('browse','','Browse','','outlined')}</div>`+
+      frequency(s.inputs.fileHz,'fileHz'),'Save inputs'))
+    case 'center':return modal('Map center',form('center',
+      `<label><small>Latitude / ° north</small><input name="lat" type="number" step="any" min="-90" max="90" value="${s.center.lat}" required autofocus></label>
+       <label><small>Longitude / ° east</small><input name="lon" type="number" step="any" min="-180" max="180" value="${s.center.lon}" required></label>
+       <small>Use negative coordinates west of Greenwich. The offline map covers Puget Sound. Other locations use a range plot.</small>`,'Set center'))
+    case 'huntRange':return modal('Signal hunt',form('huntRange',
+      frequency(r.job==='hunt'?r.hz:433920000)+
+      `<label><small>Span / kHz</small><input name="span" type="number" min="1" max="2400" step="1" required value="${r.job==='hunt'?r.bw/1000:800}"></label>`,'Start hunt'))
+    case 'command':return modal('Commands',pages.map((page,i)=>btn('page',i,`<strong>${page}</strong><kbd>${i+1}</kbd>`,'Open '+page,'item')).join('')+
+      btn('dialog','tune','Tune frequency <kbd>F</kbd>','','item')+
+      btn('dialog','sources','Select input source '+icon('right',16),'','item')+
+      btn('dialog','center','Set map center '+icon('right',16),'','item')+
+      (s.recording?btn('record','', 'Stop '+s.recording.kind+' recording','','item'):btn('dialog','iq','Record raw I/Q','','item',!s.running))+
+      btn('dialog','shortcuts','Keyboard shortcuts <kbd>?</kbd>','','item'))
+    case 'shortcuts':return modal('Keyboard shortcuts',[
+      ['Change workspace','1 – 5'],['Command menu','Ctrl K'],['Tune frequency','F'],['Tune one step','← →'],['Pause audio','Space'],['Mute','M'],['Freeze display','P'],['Toggle recording','R'],['Close or unexpand','Esc']
+    ].map(([label,key])=>`<div class="item">${label} <kbd>${key}</kbd></div>`).join(''))
+    case 'memory': case 'tune': {
+      const memory=dialog.kind==='memory'
+      return modal(memory?'Add memory':'Tune frequency',form(dialog.kind,
+        (memory?'<label><small>Label</small><input name="tag" required maxlength="64" pattern=".*[^ ].*" placeholder="Station name" autofocus></label>':'')+
+        frequency(r.hz)+`<label><small>Mode</small><select name="mode">${modes.map(m=>`<option${r.mode===m?' selected':''}>${m}</option>`).join('')}</select></label>`,memory?'Save memory':'Tune'))
+    }
+    case 'error':return modal('Station response',`<main><p>${esc(dialog.message)}</p>${actions(btn('dialog','sources','View sources','','primary'))}</main>`)
+  }
+}
