@@ -1,23 +1,6 @@
 import { rate } from './domain.ts'
-import type { Burst, Config, Flight } from './domain.ts'
-
-export type Vessel = Readonly<{
-  mmsi: string
-  name?: string
-  lat?: number
-  lon?: number
-  speed?: number
-  track?: number
-  heading?: number
-  seen: number
-}>
-export type Sensor = Readonly<{
-  id: string
-  protocol: string
-  celsius: number
-  humidity?: number
-  seen: number
-}>
+import type { Burst, Config, Flight, Vessel, Sensor } from './domain.ts'
+export type { Vessel, Sensor } from './domain.ts'
 export type Sample =
   | { type: 'audio'; pcm: Buffer }
   | { type: 'iq'; data: Buffer }

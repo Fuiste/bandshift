@@ -14,7 +14,8 @@ export const bandwidths = {
 } as const
 export const modes = ['WFM', 'NFM', 'AM', 'USB', 'LSB', 'CW', 'ADSB', 'IQ'] as const
 export type Mode = (typeof modes)[number]
-const mode = S.Literals(modes)
+export const Mode = S.Literals(modes)
+const mode = Mode
 const bounded = (lo: number, hi: number) =>
   S.Int.check(S.isGreaterThanOrEqualTo(lo), S.isLessThanOrEqualTo(hi))
 const hz = bounded(1, 4_200_000_000)
@@ -34,7 +35,7 @@ const fields = {
   direct: S.Boolean
 }
 const config = S.Struct(fields)
-const patch = S.Struct({
+export const Patch = S.Struct({
   source: S.optional(source),
   hz: S.optional(hz),
   mode: S.optional(mode),
@@ -60,7 +61,7 @@ export type Inputs = typeof inputs.Type
 export const Command = S.Union([
   S.Struct({ op: S.Literals(['status', 'sources', 'stop', 'clip', 'shutdown']) }),
   S.Struct({ op: S.Literal('events'), after: bounded(0, Number.MAX_SAFE_INTEGER) }),
-  S.Struct({ op: S.Literal('plan'), config: patch }),
+  S.Struct({ op: S.Literal('plan'), config: Patch }),
   S.Struct({ op: S.Literal('apply'), id: label, revision: S.optional(S.Int) }),
   S.Struct({ op: S.Literal('record'), kind: S.Literals(['audio', 'iq', 'stop']) }),
   S.Struct({ op: S.Literal('pin'), name: label, hz, mode, detail: S.String.check(S.isMaxLength(512)) }),
@@ -81,34 +82,70 @@ export const Command = S.Union([
 ])
 export type Command = typeof Command.Type
 export const parseCommand = S.decodeUnknownSync(Command, { onExcessProperty: 'error' })
-export type Source = Readonly<{
-  id: string
-  name: string
-  model: string
-  type: string
-  driver: string
-  min: number
-  max: number
-  rate: number
-  available: boolean
-  hf: boolean
-}>
-export type Recording = Readonly<{ kind: 'audio' | 'iq'; started: number }>
-export type Entry = Memory &
-  Readonly<{ id: string; kind: string; time: string; detail: string; file?: string }>
-export type Flight = Readonly<{
-  origin?: 'sbs' | 'local'
-  hex: string
-  callsign?: string
-  lat?: number
-  lon?: number
-  alt?: number
-  speed?: number
-  track?: number
-  roc?: number
-  seen: number
-}>
-export type Burst = Readonly<{ hz: number; snr: number; width: number; period: number; at: number }>
+export const Source = S.Struct({
+  id: S.String,
+  name: S.String,
+  model: S.String,
+  type: S.String,
+  driver: S.String,
+  min: S.Finite,
+  max: S.Finite,
+  rate: S.Finite,
+  available: S.Boolean,
+  hf: S.Boolean
+})
+export type Source = typeof Source.Type
+export const Recording = S.Struct({ kind: S.Literals(['audio', 'iq']), started: S.Finite })
+export type Recording = typeof Recording.Type
+export const Entry = S.Struct({
+  ...memory.fields,
+  id: S.String,
+  kind: S.String,
+  time: S.String,
+  detail: S.String,
+  file: S.optional(S.String)
+})
+export type Entry = typeof Entry.Type
+const optionalNumber = S.optional(S.Finite)
+const position = {
+  lat: optionalNumber,
+  lon: optionalNumber,
+  speed: optionalNumber,
+  track: optionalNumber,
+  seen: S.Finite
+}
+export const Flight = S.Struct({
+  ...position,
+  origin: S.optional(S.Literals(['sbs', 'local'])),
+  hex: S.String,
+  callsign: S.optional(S.String),
+  alt: optionalNumber,
+  roc: optionalNumber
+})
+export type Flight = typeof Flight.Type
+export const Vessel = S.Struct({
+  ...position,
+  mmsi: S.String,
+  name: S.optional(S.String),
+  heading: optionalNumber
+})
+export type Vessel = typeof Vessel.Type
+export const Sensor = S.Struct({
+  id: S.String,
+  protocol: S.String,
+  celsius: S.Finite,
+  humidity: optionalNumber,
+  seen: S.Finite
+})
+export type Sensor = typeof Sensor.Type
+export const Burst = S.Struct({
+  hz: S.Finite,
+  snr: S.Finite,
+  width: S.Finite,
+  period: S.Finite,
+  at: S.Finite
+})
+export type Burst = typeof Burst.Type
 export const defaultConfig: Config = {
   source: 'demo',
   hz: 94900000,
@@ -130,14 +167,15 @@ export const initialBank: readonly Memory[] = [
   { name: '20 m band', hz: 14230000, mode: 'USB' },
   { name: 'Time signal', hz: 10000000, mode: 'AM' }
 ]
-export type Persistent = Readonly<{
-  config: Config
-  previous: Config | null
-  inputs: Inputs
-  center: { lat: number; lon: number }
-  bank: readonly Memory[]
-  journal: readonly Entry[]
-}>
+export const Persistent = S.Struct({
+  config,
+  previous: S.NullOr(config),
+  inputs,
+  center: S.Struct({ lat: S.Finite, lon: S.Finite }),
+  bank: S.Array(memory),
+  journal: S.Array(Entry)
+})
+export type Persistent = typeof Persistent.Type
 export const defaults: Persistent = {
   config: defaultConfig,
   previous: null,
@@ -146,25 +184,22 @@ export const defaults: Persistent = {
   bank: initialBank,
   journal: []
 }
-export type State = Persistent &
-  Readonly<{
-    revision: number
-    running: boolean
-    device: string | null
-    recording: Recording | null
-    sources: readonly Source[]
-    error: string | null
-    flights: readonly Flight[]
-    bursts: readonly Burst[]
-    drops: number
-    frames: number
-  }>
-export type Plan = Readonly<{
-  id: string
-  revision: number
-  config: Config
-  impacts: readonly string[]
-}>
+export const State = S.Struct({
+  ...Persistent.fields,
+  revision: S.Int,
+  running: S.Boolean,
+  device: S.NullOr(S.String),
+  recording: S.NullOr(Recording),
+  sources: S.Array(Source),
+  error: S.NullOr(S.String),
+  flights: S.Array(Flight),
+  bursts: S.Array(Burst),
+  drops: S.Int,
+  frames: S.Int
+})
+export type State = typeof State.Type
+export const Plan = S.Struct({ id: label, revision: S.Int, config, impacts: S.Array(S.String) })
+export type Plan = typeof Plan.Type
 export type Decision =
   | { readonly _tag: 'Rejected'; readonly reason: string }
   | { readonly _tag: 'Ready' | 'Consent'; readonly plan: Plan }
@@ -188,7 +223,7 @@ export const fits = (
   const [l, r] = admissible(ranges, u, limits)
   return l <= r && ranges.every(([a, b]) => a <= b)
 }
-export type Patch = typeof patch.Type
+export type Patch = typeof Patch.Type
 export function plan(s: State, p: Patch, id: string): Decision {
   const c = s.config,
     sid = p.source ?? c.source
@@ -281,7 +316,15 @@ export function plan(s: State, p: Patch, id: string): Decision {
     plan: { id, revision: s.revision, config: cfg, impacts }
   }
 }
-export type Change = Partial<Persistent>
+export const Change = S.Struct({
+  config: S.optional(config),
+  previous: S.optional(Persistent.fields.previous),
+  inputs: S.optional(inputs),
+  center: S.optional(Persistent.fields.center),
+  bank: S.optional(Persistent.fields.bank),
+  journal: S.optional(Persistent.fields.journal)
+})
+export type Change = typeof Change.Type
 export const evolve = (state: Persistent, change: Change): Persistent => ({ ...state, ...change })
 export const transition = (s: Persistent, c: Config): Change => ({
   config: c,
