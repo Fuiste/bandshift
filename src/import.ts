@@ -1,3 +1,4 @@
+import { Data, Effect, FileSystem, Schema as S } from 'effect'
 import type { Memory, Mode } from './domain.ts'
 
 // Numeric modes in SDR++ frequency_manager. DSB and RAW have no lossless
@@ -43,4 +44,21 @@ export function previewBookmarks(data: unknown, bank: readonly Memory[]) {
   }
   return { add, skipped }
 }
+export class BookmarkError extends Data.TaggedError('BookmarkError')<{ message: string }> {}
+const decodeDocument = S.decodeUnknownEffect(S.fromJsonString(S.JsonObject))
+export const readBookmarks = Effect.fn('Bookmarks.read')(function* (
+  path: string,
+  bank: readonly Memory[]
+) {
+  const fs = yield* FileSystem.FileSystem
+  const info = yield* fs.stat(path)
+  if (info.type !== 'File' || info.size > 4n * 1024n * 1024n)
+    return yield* new BookmarkError({ message: 'Expected a bookmark JSON file no larger than 4 MiB' })
+  const text = yield* fs.readFileString(path)
+  const document = yield* decodeDocument(text.replace(/^\uFEFF/, ''))
+  return yield* Effect.try({
+    try: () => previewBookmarks(document, bank),
+    catch: (e) => new BookmarkError({ message: e instanceof Error ? e.message : String(e) })
+  })
+})
 export const parseBookmarks = (data: unknown): Memory[] => previewBookmarks(data, []).add
