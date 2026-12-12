@@ -1,0 +1,21 @@
+.power { color: var(--active); font-weight: bold; min-height: 24px }
+.station b, .device strong b, .device span, .columns span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.device strong { max-width: 90% }
+.device strong b { font-weight: inherit }
+.device span { max-width: 84% }
+.gain { display:flex; align-items:center; gap:8px; margin-bottom:1.45vh }
+.gain .range { grid-template-columns: 25% 1fr 30%; flex: 1 }
+.gain-mode { font: 10px var(--mono); color:var(--active); text-transform:uppercase; border:1px solid var(--line); padding:4px 6px }
+.gain input:disabled { opacity: .5; cursor: default }
+.wave input { height:100% }
+.wave:focus-within { outline: 2px solid var(--o) }
+.standby { position:absolute; inset:0; display:grid; place-items:center; background:#0e141a47; cursor:auto }
+.standby>div { border-left: 3px solid var(--o); background:var(--slate); padding:20px; max-width:75%; max-height:90%; overflow:auto }
+.standby small { display:block; margin-bottom:14px }
+.standby p { margin-bottom:12px; overflow-wrap:anywhere }
+.standby button+button { margin-left:12px }
+dialog .item { white-space: normal; overflow-wrap:anywhere }
+dialog input { cursor:text }
+dialog main p { overflow-wrap:anywhere }
+dialog .item span { min-width:0 }
+#notice { max-width:80%; overflow-wrap:anywhere }
