@@ -19,9 +19,9 @@ import {
   type Recording
 } from './domain.ts'
 
-const decodeStored = Schema.decodeUnknownSync(Persistent)
-const decodePage = Schema.decodeUnknownSync(EventsPage)
-const decodeChange = Schema.decodeUnknownSync(Change)
+const decodeStored = Schema.decodeUnknownEffect(Persistent)
+const decodePage = Schema.decodeUnknownEffect(EventsPage)
+const decodeChange = Schema.decodeUnknownEffect(Change)
 
 const storage = <A>(run: () => A) => attempt('storage', run)
 
@@ -36,7 +36,7 @@ export const openStore = Effect.fn('Store.open')(function* (dir: string) {
     }),
     (db) => storage(() => db.close()).pipe(Effect.catch((error) => Effect.logError(error)))
   )
-  let { stored, cursor } = yield* storage(() => {
+  const recovered = yield* storage(() => {
     db.exec(
       'PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;' +
         'CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, at TEXT DEFAULT CURRENT_TIMESTAMP, kind TEXT, patch TEXT);' +
@@ -46,13 +46,20 @@ export const openStore = Effect.fn('Store.open')(function* (dir: string) {
     const row = db.prepare('SELECT data FROM snapshot WHERE id=1').get()
     const data = row ? JSON.parse(String(row.data)) : {}
     return {
-      stored: decodeStored({ ...defaults, ...data, inputs: { ...defaults.inputs, ...data.inputs } }),
+      stored: { ...defaults, ...data, inputs: { ...defaults.inputs, ...data.inputs } },
       cursor: Number(db.prepare('SELECT MAX(seq) AS cursor FROM events').get()?.cursor ?? 0)
     }
   })
-  const commit = (kind: string, patch: Change, key?: string, body?: string) =>
-    storage(() => {
-      const checked = decodeChange(patch)
+  let stored = yield* decodeStored(recovered.stored).pipe(Effect.mapError(fault('storage')))
+  let cursor = recovered.cursor
+  const commit = Effect.fn('Store.commit')(function* (
+    kind: string,
+    patch: Change,
+    key?: string,
+    body?: string
+  ) {
+    const checked = yield* decodeChange(patch).pipe(Effect.mapError(fault('storage')))
+    yield* storage(() => {
       const after = evolve(stored, checked)
       db.exec('BEGIN IMMEDIATE')
       try {
@@ -75,23 +82,26 @@ export const openStore = Effect.fn('Store.open')(function* (dir: string) {
         throw error
       }
     })
+  })
   const receipt = (key: string) =>
     storage(() => {
       const row = db.prepare('SELECT body,revision FROM receipts WHERE key=?').get(key)
       return row && { body: String(row.body), revision: Number(row.revision) }
     })
-  const events = (after: number) =>
-    storage(() => {
+  const events = Effect.fn('Store.events')(function* (after: number) {
+    const page = yield* storage(() => {
       const rows = db.prepare('SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT 20').all(after)
       const next = Number(rows.at(-1)?.seq ?? cursor)
-      return decodePage({
+      return {
         revision: cursor,
         next,
         hasMore: next < cursor,
         gap: after > cursor || (rows.length > 0 && Number(rows[0]!.seq) !== after + 1),
         events: rows.map((row) => ({ ...row, patch: JSON.parse(String(row.patch)) }))
-      })
+      }
     })
+    return yield* decodePage(page).pipe(Effect.mapError(fault('storage')))
+  })
   return {
     commit,
     receipt,

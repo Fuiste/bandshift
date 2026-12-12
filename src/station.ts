@@ -432,7 +432,7 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
   const dispatch = Effect.fnUntraced(function* (event: Notice) {
     switch (event.kind) {
       case 'request': {
-        if (Deferred.isDoneUnsafe(shutdown)) {
+        if (yield* Deferred.isDone(shutdown)) {
           yield* Deferred.fail(event.ack, invalid('Station closing'))
           return
         }
@@ -473,9 +473,9 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
   const submit = Effect.fn('Station.submit')(function* (input: unknown, key?: string) {
     const command = yield* decode(input).pipe(Effect.mapError(fault('command')))
     const ack = yield* Deferred.make<Reply<Command>, Fault>()
-    if (Deferred.isDoneUnsafe(shutdown) || Deferred.isDoneUnsafe(terminated))
+    if ((yield* Deferred.isDone(shutdown)) || (yield* Deferred.isDone(terminated)))
       return yield* invalid('Station closing')
-    if (Queue.sizeUnsafe(inbox) >= 256) return yield* invalid('Station busy')
+    if ((yield* Queue.size(inbox)) >= 256) return yield* invalid('Station busy')
     yield* Queue.offer(inbox, { kind: 'request', command, key: key ?? randomUUID(), ack })
     return yield* Effect.raceFirst(Deferred.await(ack), stopped)
   })

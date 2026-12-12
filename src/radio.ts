@@ -266,24 +266,28 @@ const remoteFeed = Effect.fn('Radio.tcp')(function* (c: Config, tcp: string, des
   return yield* failure('driver', 'rtl_tcp disconnected')
 })
 
-const readMessage = S.decodeUnknownSync(
-  S.Union([
-    S.Struct({
-      type: S.Literal('ready'),
-      name: S.String,
-      frequency: S.Int,
-      sampleRate: S.Int,
-      gain: S.Union([S.Finite, S.Literal('auto'), S.Null])
-    }),
-    S.Struct({ type: S.Literal('tuned'), frequency: S.Int }),
-    S.Struct({ type: S.Literal('error'), message: S.String }),
-    S.Struct({ type: S.Literal('spectrum'), bins: S.String, peak: S.Finite }),
-    S.Struct({ type: S.Literal('audio'), pcm: S.String }),
-    S.Struct({ type: S.Literal('iq'), data: S.String }),
-    S.Struct({ ...Flight.fields, seen: S.optional(S.Finite), type: S.Literal('adsb') }),
-    S.Struct({ ...Vessel.fields, seen: S.optional(S.Finite), type: S.Literal('ais') }),
-    S.Struct({ ...Sensor.fields, seen: S.optional(S.Finite), type: S.Literal('sensor') })
-  ])
+// Decode inline at the high-rate readline boundary. A malformed worker
+// message terminates this session without throwing out of the callback.
+const readMessage = S.decodeUnknownExit(
+  S.fromJsonString(
+    S.Union([
+      S.Struct({
+        type: S.Literal('ready'),
+        name: S.String,
+        frequency: S.Int,
+        sampleRate: S.Int,
+        gain: S.Union([S.Finite, S.Literal('auto'), S.Null])
+      }),
+      S.Struct({ type: S.Literal('tuned'), frequency: S.Int }),
+      S.Struct({ type: S.Literal('error'), message: S.String }),
+      S.Struct({ type: S.Literal('spectrum'), bins: S.String, peak: S.Finite }),
+      S.Struct({ type: S.Literal('audio'), pcm: S.String }),
+      S.Struct({ type: S.Literal('iq'), data: S.String }),
+      S.Struct({ ...Flight.fields, seen: S.optional(S.Finite), type: S.Literal('adsb') }),
+      S.Struct({ ...Vessel.fields, seen: S.optional(S.Finite), type: S.Literal('ais') }),
+      S.Struct({ ...Sensor.fields, seen: S.optional(S.Finite), type: S.Literal('sensor') })
+    ])
+  )
 )
 
 type Driver = (
@@ -369,7 +373,7 @@ export const connectRadio: Driver = Effect.fn('Radio.open')(
       (child) =>
         Effect.gen(function* () {
           closing = true
-          if (Deferred.isDoneUnsafe(finished)) return
+          if (yield* Deferred.isDone(finished)) return
           if (!child.stdin.writableEnded) child.stdin.end(driver === 'stdin' ? '' : 'stop\n')
           const done = yield* Deferred.await(finished).pipe(Effect.timeoutOption(1500))
           if (done._tag === 'None') {
@@ -399,7 +403,9 @@ export const connectRadio: Driver = Effect.fn('Radio.open')(
     lines.on('line', (line) => {
       if (closing || reported) return
       try {
-        const m = readMessage(JSON.parse(line))
+        const frame = readMessage(line)
+        if (frame._tag === 'Failure') return lost('Invalid DSP worker message')
+        const m = frame.value
         switch (m.type) {
           case 'error':
             return lost(m.message)
