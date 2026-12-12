@@ -13,7 +13,7 @@ import {
   display,
   span,
   clamp
-} from './model.mjs'
+} from './model.ts'
 
 export const esc = (value) =>
   String(value)

@@ -1,4 +1,4 @@
-import { clamp, fmt, span } from './model.mjs'
+import { clamp, fmt, span } from './model.ts'
 
 export const orange = '#ff642b',
   ivory = '#eeeadd',

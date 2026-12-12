@@ -1,7 +1,7 @@
 import { faxReceiver, faxWidth, integrator, lineOffset, nearPeak } from './instruments.mjs'
 import { btn, range } from './receiver.mjs'
 import { frameCanvas, line, orange, steel, ivory } from './spectrum.mjs'
-import { clamp, fmt, mhz } from './model.mjs'
+import { clamp, fmt, mhz } from './model.ts'
 
 const experiment = (c) => {
   if (c.mode === 'USB' && c.hz === 8680100) return 'fax'

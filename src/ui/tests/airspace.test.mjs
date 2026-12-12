@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { project, advanceZoom, allocation } from '../airspace.mjs'
-import { initialView, update } from '../model.mjs'
+import { initialView, update } from '../model.ts'
 import { flightHistory } from '../analysis.mjs'
 
 test('a resize drag can reuse the surface without underallocating or retaining huge textures', () => {
@@ -22,8 +22,8 @@ test('zoom is time based, reversible in flight and exact at both limits', () => 
   assert.equal(reversed.value, half.value)
   assert.equal(advanceZoom(reversed, 0.125, 300).value, 0.125)
   assert.equal(advanceZoom(half, 4, 120, true).value, 4)
-  assert.equal(update(initialView, 'mapZoom', 10).mapZoom, 4)
-  assert.equal(update(initialView, 'mapZoom', 0.01).mapZoom, 0.125)
+  assert.equal(update(initialView, { type: 'mapZoom', value: 10 }).mapZoom, 4)
+  assert.equal(update(initialView, { type: 'mapZoom', value: 0.01 }).mapZoom, 0.125)
 })
 test('resizing or changing range keeps the map center fixed and scales all displacements together', () => {
   const origin = { lat: 47.57, lon: -122.38 }

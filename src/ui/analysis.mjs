@@ -1,4 +1,4 @@
-import { jobs, mhz, fmt, clamp, comma, display, pad } from './model.mjs'
+import { activeFlight, detections, jobs, mhz, fmt, clamp, comma, display, pad } from './model.ts'
 import { btn, dot, esc, meta, range, unit } from './receiver.mjs'
 import { frameCanvas, line, orange, ivory, steel } from './spectrum.mjs'
 
@@ -8,8 +8,6 @@ const ident = (f) => f.callsign?.trim() || f.hex
 const age = (t, now) => Math.max(0, Math.round((now - t) / 1000))
 const located = (f) => Number.isFinite(f.lat) && Number.isFinite(f.lon)
 const deg = (n) => (Number.isFinite(n) ? Math.round(n) + '°' : '—')
-export const activeFlight = (s, v) => s.flights.find((f) => f.hex === v.flight) ?? s.flights[0]
-export const activeEntry = (s, v) => s.journal.find((e) => e.id === v.entry) ?? s.journal[0]
 const stamp = (s, job) => {
   const active = s.running && s.config.job === job
   if (job === 'adsb' && s.inputs.sbs) {
@@ -165,17 +163,6 @@ export function airspace(s, v, tracks, now, traffic = s.flights) {
     <div class="list">${items}</div></aside></main>`
 }
 
-export function detections(s, v, now) {
-  const seen = new Map()
-  for (const b of s.bursts) {
-    if (b.snr < v.threshold || b.at < now - 90000) continue
-    if (!seen.has(b.hz)) seen.set(b.hz, [])
-    seen.get(b.hz).push(b)
-  }
-  const all = [...seen.values()].map((events) => ({ ...events[0], events })).sort((a, b) => a.hz - b.hz)
-  const selected = all.find((b) => b.hz === v.burst) ?? all[0]
-  return { all, selected }
-}
 function huntRange(s) {
   const { hz, bw } = s.config.job === 'hunt' ? s.config : { hz: 433920000, bw: 800000 }
   return { low: hz - bw / 2, high: hz + bw / 2, bw }

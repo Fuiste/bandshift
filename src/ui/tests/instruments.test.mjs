@@ -3,18 +3,19 @@ import assert from 'node:assert/strict'
 import { audioHistory } from '../audio.mjs'
 import { faxReceiver, faxWidth, integrator, lineOffset, nearPeak } from '../instruments.mjs'
 import { measure, spectrum } from '../spectrum.mjs'
-import { detections } from '../analysis.mjs'
+import { detections } from '../model.ts'
+import { button } from '../messages.ts'
 import { project } from '../airspace.mjs'
-import { initialView, update } from '../model.mjs'
-import { previewMemories, mergeMemories } from '../memories.mjs'
+import { initialView, update } from '../model.ts'
+import { previewMemories, mergeMemories } from '../memories.ts'
 
 test('UI navigation and plot state have no effect on station-owned tuning', () => {
   let v = initialView
-  for (let page = 0; page < 5; page++) v = update(v, 'page', page)
+  for (let page = 0; page < 5; page++) v = update(v, { type: 'page', value: page })
   assert.equal(v.page, 4)
   assert.equal(initialView.page, 0)
-  assert.equal(update(v, 'toggle', 'source'), v)
-  assert.equal(update(v, 'tune', 100), v)
+  assert.equal(button('toggle', 'source'), undefined)
+  assert.equal(button('tune', '100'), undefined)
 })
 test('audio rewind wraps exactly at one minute without exposing old samples', () => {
   const history = audioHistory()

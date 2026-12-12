@@ -1,4 +1,4 @@
-import { pages, modes, jobs, source, modelName, mhz, selected } from './model.mjs'
+import { pages, modes, jobs, source, modelName, mhz, selected } from './model.ts'
 import { btn, esc } from './receiver.mjs'
 
 const actions = (body) =>
