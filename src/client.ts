@@ -138,7 +138,11 @@ const makeClient = (key: string, start: Effect.Effect<void, ClientError>) =>
     const events = Stream.unwrap(
       Effect.gen(function* () {
         yield* ensure
-        const response = yield* http.get('/stream').pipe(Effect.flatMap(check), timeout(30000))
+        // A finished subscription can outlive the listener during shutdown.
+        // A reconnect must not send /ready back down that draining pipe.
+        const response = yield* http
+          .get('/stream', { headers: { connection: 'close' } })
+          .pipe(Effect.flatMap(check), timeout(30000))
         const push = unpack()
         const disconnected = failure('Station disconnected')
         return response.stream.pipe(

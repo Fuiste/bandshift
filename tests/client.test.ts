@@ -99,6 +99,31 @@ test(
   }
 )
 
+test('reconnecting after a completed stream uses a fresh pipe', async (t) => {
+  const retired = new WeakSet<object>()
+  const start = await fixture(t, (req, res) => {
+    if (retired.has(req.socket)) {
+      res.writeHead(400)
+      return res.end('{"error":"Station closing"}')
+    }
+    if (req.url === '/ready') return res.end('{"version":1}')
+    if (req.url === '/stream') {
+      retired.add(req.socket)
+      return res.end(pack({ type: 'error', message: 'stopping' }))
+    }
+    res.end(JSON.stringify({ id: 'fresh', config: defaultConfig, impacts: [], revision: 1 }))
+  })
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const client = yield* StationClient
+      const lost = yield* Effect.flip(Stream.runDrain(client.events))
+      assert.equal(lost.message, 'Station disconnected')
+      const plan = yield* client.request({ op: 'plan', config: {} })
+      assert.equal(plan.id, 'fresh')
+    }).pipe(Effect.provide(clientLayer('fixture', start)))
+  )
+})
+
 test('shutdown never launches a missing station and version mismatch prevents writes', async (t) => {
   const start = await fixture(t, (req, res) => {
     assert.equal(req.url, '/ready')
