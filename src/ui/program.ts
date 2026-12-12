@@ -151,11 +151,16 @@ export function reduce(model: Model, msg: Message, now: number): Transition {
     case 'status':
       return [received(model, msg.state)]
     case 'error':
-      if (msg.message !== 'Station disconnected') return [model, { kind: 'notice', text: msg.message }]
+    case 'disconnected': {
+      const lost = msg.message === 'Station disconnected'
+      if (msg.type === 'error' && !lost) return [model, { kind: 'notice', text: msg.message }]
       return problem(
         { ...initial, view, serial: model.serial + 1 },
-        'Connection lost. Reconnect to check the receiver and any ongoing recording.'
+        'Connection lost. ' +
+          (lost ? '' : msg.message + ' ') +
+          'Reconnect to check the receiver and any ongoing recording.'
       )
+    }
     case 'failed':
       return problem(model, msg.message)
     case 'reply': {

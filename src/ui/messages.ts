@@ -1,6 +1,6 @@
 import type { Config, Entry, Inputs, Memory, Plan } from '../domain.ts'
-import type { Control, Snapshot } from '../contract.ts'
-import type { DesktopReply } from '../bridge.ts'
+import type { Snapshot } from '../contract.ts'
+import type { DesktopEvent, DesktopReply } from '../bridge.ts'
 import type { Preview } from './memories.ts'
 import { isPage, modes, toggles, type ViewMessage, type Page } from './model.ts'
 import { projects } from './projects.ts'
@@ -107,7 +107,7 @@ export type Result =
 
 export type Message =
   | Intent
-  | Control
+  | Exclude<DesktopEvent, { type: 'audio' | 'spectrum' }>
   | { type: 'reply'; id: number; result: Result }
   | { type: 'tunePending' }
   | { type: 'merged'; bank: readonly Memory[] }
