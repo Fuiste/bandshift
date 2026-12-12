@@ -1,6 +1,8 @@
 import type { Config, Mode, State } from '../domain.ts'
 import type { View } from './model.ts'
 import type { Sample } from './runtime.ts'
+import { clamp, fmt, span } from './model.ts'
+
 type Canvas = CanvasRenderingContext2D
 type Rgb = [number, number, number]
 type Row = Uint8Array | undefined
@@ -13,7 +15,6 @@ type Frozen = {
   measurements: Levels | undefined
 }
 export type Levels = ReturnType<typeof measure>
-import { clamp, fmt, span } from './model.ts'
 
 export const orange = '#ff642b',
   ivory = '#eeeadd',

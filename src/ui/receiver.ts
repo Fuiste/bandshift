@@ -3,7 +3,6 @@ import type { State } from '../domain.ts'
 import type { Intent } from './messages.ts'
 import type { monitor } from './audio.ts'
 import type { Levels } from './spectrum.ts'
-type Audio = ReturnType<typeof monitor>
 import {
   pages,
   modes,
@@ -20,6 +19,8 @@ import {
   span,
   clamp
 } from './model.ts'
+
+type Audio = ReturnType<typeof monitor>
 
 export const esc = (value: unknown) =>
   String(value)

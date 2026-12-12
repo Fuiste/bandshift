@@ -1,10 +1,11 @@
 import type { Config, State } from '../domain.ts'
 import type { Sample } from './runtime.ts'
-type Point = { at: number; offset: number | null; snr: number | null }
 import { faxReceiver, faxWidth, integrator, lineOffset, nearPeak } from './instruments.ts'
 import { btn, range } from './receiver.ts'
 import { frameCanvas, line, orange, steel, ivory } from './spectrum.ts'
 import { clamp, fmt, mhz } from './model.ts'
+
+type Point = { at: number; offset: number | null; snr: number | null }
 
 const experiment = (c: Config) => {
   if (c.mode === 'USB' && c.hz === 8680100) return 'fax'
