@@ -58,7 +58,7 @@ function side(s) {
       ${range('squelch','Squelch',r.squelch,-128,0,'dB')}
     </section>
     <section class="memory"><div class="section"><h2>${icon('save',17)}Memories <em>${pad(s.bank.length)}</em></h2>
-    ${btn('dialog','memory',icon('plus',18),'Add frequency to memories')}</div>
+    <div class="memory-tools">${btn('import','','Import','Import SDR++ bookmarks')}${btn('dialog','memory',icon('plus',18),'Add frequency to memories')}</div></div>
     <div class="bank">${s.bank.map((p,i) => btn('bookmark',i,`<span>${esc(p.name)}</span><b>${fmt(p.hz,p.hz%1000?6:3)}</b><small>${p.mode}</small>`,p.name+' · '+hzUnit(p.hz),selected(s)===p?'tuned':'')).join('')}</div></section>
   </aside>`
 }
@@ -124,5 +124,6 @@ export function receiver(s,v,audio) {
     <div class="scope"><canvas id="spectrum" aria-label="Spectrum and waterfall. Select to tune."></canvas><div class="cursor"></div>${standby}</div>
     ${transport(s,audio)}</article>${side(s)}</main>`
 }
+
 
 

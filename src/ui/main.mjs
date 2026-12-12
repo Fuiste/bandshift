@@ -5,6 +5,7 @@ import { header, footer, receiver, meter, btn, esc } from './receiver.mjs'
 import { activeFlight, airspace, flightHistory, hunter, mapChart, detections, closest, burstChart } from './analysis.mjs'
 import { projects, laboratory, logbook } from './lab.mjs'
 import { fieldDesk } from './field.mjs'
+import { previewMemories, mergeMemories } from './memories.mjs'
 import { popup } from './dialogs.mjs'
 
 const find = q => document.querySelector(q)
@@ -19,11 +20,21 @@ function notify(text) {
   notice.textContent = text
   toast = setTimeout(()=>{ notice.textContent='' },3400)
 }
+function selection() {
+  const form=find('form#import')
+  const choices=new Set(new FormData(form).getAll('merge').map(Number))
+  const result=mergeMemories(modal.preview,choices)
+  const {added,replaced,bank}=result
+  find('#merge-count').textContent=added+' new · '+replaced+' renamed · '+bank.length+' / 512 slots'
+  form.querySelector('button[type="submit"]').disabled=added+replaced===0||bank.length>512
+  return bank
+}
 function open(kind, values={}) {
   modal = { kind, ...values }
   if (!dialog.open) prevFocus = document.activeElement
   dialog.innerHTML = popup(state,modal)
   if (!dialog.open) dialog.showModal()
+  if (kind==='import') selection()
   const first = dialog.querySelector('[autofocus]')
   if (first) { first.focus(); first.select() }
 }
@@ -159,6 +170,16 @@ async function action(a,v) {
     case 'close': close(); break
     case 'dialog': return open(v)
     case 'accept': return apply(modal.plan,modal.destination)
+    case 'import': {
+      const incoming=await station.request({op:'import'})
+      if (incoming) open('import',{preview:previewMemories(state.bank,incoming),revision:state.revision})
+      return
+    }
+    case 'selectImports': case 'clearImports':
+      dialog.querySelectorAll('[name="merge"]').forEach(box=>{box.checked=a==='selectImports'&&box.defaultChecked})
+      selection()
+      return
+    case 'merge': return command({op:'bank',bank:selection(),revision:modal.revision},'Bookmarks imported')
     case 'rescan': acceptSnapshot(await station.request({op:'sources'})); return open('sources')
     case 'browse': {
       const file=await station.request({op:'browse'})
@@ -277,11 +298,13 @@ document.addEventListener('click',e=>{
   }
 })
 dialog.addEventListener('cancel',e=>{e.preventDefault();dispatch('close')})
+dialog.addEventListener('change',e=>{if(e.target.name==='merge')selection()})
 dialog.addEventListener('submit',e=>{
   e.preventDefault()
   const fields=Object.fromEntries(new FormData(e.target))
   const hz=Math.round(+fields.freq*1e6)
   switch(e.target.id) {
+    case 'import': return dispatch('merge')
     case 'center': return dispatch('center',{lat:+fields.lat,lon:+fields.lon})
     case 'inputs': return dispatch('inputs',{...fields,fileHz:Math.round(+fields.fileHz*1e6)})
     case 'huntRange': return dispatch('hunt',{hz,bw:Math.round(+fields.span*1000)})
@@ -358,5 +381,6 @@ window.addEventListener('pagehide',()=>{
   audio.close()
 },{once:true})
 dispatch('retry')
+
 
 

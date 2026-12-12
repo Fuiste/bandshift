@@ -46,3 +46,15 @@ dialog .item span { min-width:0 }
 .field-controls .range+.range { margin:0 }
 .field-controls small:last-child { margin-left:auto }
 .info .fine+.primary { margin-top:2vh }
+.memory-tools { display:flex; align-items:center; gap:6px }
+.memory-tools button:first-child { width:auto; padding:0 7px; text-transform:uppercase; color:var(--dim); font:11px var(--mono) }
+.merge-list { max-height:42vh; overflow:auto; margin:14px 0 }
+.merge-list label { display:flex; align-items:center; gap:14px; padding:12px; margin:0; border-top:1px solid var(--line); cursor:pointer }
+.merge-list label:hover { background:var(--hi) }
+.merge-list label:has(:checked) { background:#372c28 }
+.merge-list input { margin:0; width:16px; height:16px; accent-color:var(--o); cursor:pointer; flex:none }
+.merge-list span { flex:1; display:grid; gap:4px; overflow-wrap:anywhere }
+.merge-list small { margin:0 }
+.merge-list .prior { color:var(--active) }
+.merge-controls { display:flex; gap:14px; color:var(--paper); margin-bottom:17px }
+#merge-count { color:var(--active) }

@@ -8,9 +8,31 @@ const form = (id, body, label) => '<main><form id="'+id+'">'+body+submit(label)+
 const frequency = (hz,name='freq') => `<label><small>Frequency / MHz</small><input name="${name}" type="number" min=".000001" max="4200" required step=".000001" value="${mhz(hz)}" autofocus></label>`
 const text = (label,name,value,max) => `<label><small>${label}</small><input name="${name}" maxlength="${max}" value="${esc(value)}"></label>`
 
+function importDialog(preview) {
+  const reasons=new Map()
+  for(const entry of preview.skipped) reasons.set(entry.reason,(reasons.get(entry.reason)??0)+1)
+  const skipped=Array.from(reasons,([reason,count])=>count+' '+esc(reason)).join(' · ')
+  const labels={add:'Add',replace:'Rename',same:'Saved'}
+  const rows=preview.rows.map(({item,existing,kind},i)=>`
+    <label>
+      <input name="merge" type="checkbox" value="${i}" ${kind==='same'?'disabled':kind==='add'?'checked':''}>
+      <span><strong>${esc(item.name)}</strong><small>${mhz(item.hz)} MHz · ${esc(item.mode)}</small>
+        ${kind==='replace'?'<small class="prior">From '+esc(existing.name)+'</small>':''}
+      </span>
+      <small>${labels[kind]}</small>
+    </label>`).join('')
+  return modal('Import SDR++ bookmarks',form('import',
+    `<p>New frequencies are selected. Check a rename to replace an existing label for the same frequency and mode.</p>
+     ${skipped?'<small>Skipped · '+skipped+'</small>':''}
+     <div class="merge-list">${rows||'<p>No compatible bookmarks found.</p>'}</div>
+     <div class="merge-controls">${btn('selectImports','','Select new')}${btn('clearImports','','Clear selection')}</div>
+     <small role="status" id="merge-count"></small>`,
+    'Merge selected'))
+}
 export function popup(s, dialog) {
   const r=s.config,d=source(s)
   switch (dialog.kind) {
+    case 'import': return importDialog(dialog.preview)
     case 'handoff': {
       const { config:to, impacts }=dialog.plan
       const target=s.sources.find(src=>src.id===to.source)
@@ -45,6 +67,7 @@ export function popup(s, dialog) {
     case 'command':return modal('Commands',pages.map((page,i)=>btn('page',i,`<strong>${page}</strong><kbd>${i+1}</kbd>`,'Open '+page,'item')).join('')+
       btn('dialog','tune','Tune frequency <kbd>F</kbd>','','item')+
       btn('dialog','sources','Select input source '+icon('right',16),'','item')+
+      btn('import','','Import SDR++ bookmarks '+icon('right',16),'','item')+
       btn('dialog','center','Set map center '+icon('right',16),'','item')+
       (s.recording?btn('record','', 'Stop '+s.recording.kind+' recording','','item'):btn('dialog','iq','Record raw I/Q',r.source==='demo'?'Raw I/Q requires a radio or file input':'','item',!s.running || r.source==='demo'))+
       btn('dialog','shortcuts','Keyboard shortcuts <kbd>?</kbd>','','item'))
@@ -60,4 +83,6 @@ export function popup(s, dialog) {
     case 'error':return modal('Station response',`<main><p>${esc(dialog.message)}</p>${actions(btn('dialog','sources','View sources','','primary'))}</main>`)
   }
 }
+
+
 

@@ -94,3 +94,25 @@ test('the signal meter follows the selected sideband, independent of a stronger 
  assert.equal(read('USB'),195*128/255-128)
  assert.equal(read('AM'),read('USB'))
 })
+import {previewMemories,mergeMemories} from '../memories.mjs'
+test('bookmark review collapses duplicate modes and preserves unchosen names',()=>{
+ const station={name:'Station',hz:1000000,mode:'AM'}
+ const existing=[station,{...station,name:'Other side',mode:'USB'}]
+ const incoming=[{...station,name:'New label'},station,existing[1],{...station,name:'Another',hz:1100000}]
+ const preview=previewMemories(existing,incoming)
+ assert.equal(preview.skipped.length,1)
+ assert.deepEqual(preview.rows.map(row=>row.kind),['replace','same','add'])
+ const additions=mergeMemories(preview,new Set([2]))
+ assert.deepEqual(additions.bank,[...existing,incoming[3]])
+ const all=mergeMemories(preview,new Set([0,1,2]))
+ assert.deepEqual(all.bank,[incoming[0],existing[1],incoming[3]])
+ assert.equal(all.replaced,1)
+ assert.equal(existing[0].name,'Station')
+})
+
+test('file parser rejections and in-use names are disclosed in the preview',()=>{
+ const one={name:'Shortwave',hz:9001000,mode:'AM'}
+ const preview=previewMemories([one],{add:[{...one,name:'shortWAVE',hz:8000000}],skipped:[{name:'X',reason:'unsupported mode'}]})
+ assert.equal(preview.rows.length,0)
+ assert.deepEqual(preview.skipped.map(x=>x.reason),['unsupported mode','duplicate name'])
+})
