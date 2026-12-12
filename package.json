@@ -23,6 +23,7 @@
     "package": "pnpm run build && electron-builder --win --x64 --publish never"
   },
   "dependencies": {
+    "@effect/platform-node": "4.1.7",
     "effect": "4.1.7"
   },
   "devDependencies": {
