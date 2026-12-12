@@ -10,6 +10,7 @@ import {
   duration,
   spectrumKey
 } from './model.mjs'
+import { flightMap } from './airspace.mjs'
 import { monitor } from './audio.mjs'
 import { frameCanvas, spectrum, tuneAt } from './spectrum.mjs'
 import { header, footer, receiver, meter, btn, esc } from './receiver.mjs'
@@ -18,7 +19,6 @@ import {
   airspace,
   flightHistory,
   hunter,
-  mapChart,
   detections,
   closest,
   burstChart,
@@ -37,6 +37,7 @@ const station = window.bandshift,
   desk = fieldDesk()
 const audio = monitor((message) => notify(message)),
   scope = spectrum(),
+  mapChart = flightMap(),
   tracks = flightHistory()
 let state,
   view = initialView,
@@ -121,7 +122,7 @@ function clock() {
   const wave = find('#audio')
   if (wave) audio.draw(...frameCanvas(wave))
 }
-function paint() {
+function paint(time) {
   refreshId = undefined
   if (!state) return
   const spectrumEl = find('#spectrum'),
@@ -131,7 +132,7 @@ function paint() {
     scope.draw(spectrumEl, state, view)
     meter(app, scope.latest)
   }
-  if (map) mapChart(map, state, view, tracks)
+  if (map && mapChart(map, state, view, tracks, time)) repaint()
   if (chart) burstChart(chart, state, view, Date.now())
 }
 function repaint() {
@@ -479,6 +480,13 @@ async function action(a, v) {
       break
     default:
       view = update(view, a, v)
+      if (view.page === 1 && !modal && (a === 'mapZoom' || (a === 'toggle' && v === 'rings'))) {
+        const [plus, minus] = app.querySelectorAll('[data-a="mapZoom"]')
+        plus.disabled = view.mapZoom >= 4
+        minus.disabled = view.mapZoom <= 0.125
+        if (a === 'toggle') app.querySelector('[data-v="rings"]').classList.toggle('on', view.rings)
+        return repaint()
+      }
       if (a === 'toggle' && v === 'peak') scope.clearPeak()
       if (a === 'toggle' && v === 'frozen') scope.hold(view.frozen)
       close()
@@ -582,6 +590,12 @@ app.addEventListener('change', (e) => {
 app.addEventListener(
   'wheel',
   (e) => {
+    if (e.target.closest('.map') && e.deltaY && !modal) {
+      e.preventDefault()
+      const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 200 : 1)
+      dispatch('mapZoom', 2 ** Math.max(-1, Math.min(1, -pixels / 240)))
+      return
+    }
     if (e.target.closest('.dial') || e.target.id === 'spectrum') {
       e.preventDefault()
       dispatch('stepBy', -Math.sign(e.deltaY))
@@ -641,6 +655,12 @@ document.addEventListener('keydown', (e) => {
     run('stepBy', ['arrowright', 'arrowup'].includes(k) ? 1 : -1)
 })
 window.addEventListener('resize', () => {
+  if (view.page === 1) {
+    // Chromium dispatches resize once before the frame callbacks. Fit the
+    // backing store to the new viewport before another frame can stretch it.
+    if (refreshId) cancelAnimationFrame(refreshId)
+    return paint(performance.now())
+  }
   clearTimeout(resizing)
   resizing = setTimeout(repaint, 80)
 })

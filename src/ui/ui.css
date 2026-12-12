@@ -95,6 +95,21 @@ dialog .item span {
   min-height: var(--foot);
   font: 13px var(--body);
 }
+.map {
+  contain: strict;
+}
+.map .terrain {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+  pointer-events: none;
+}
+.map .contact {
+  top: 0;
+  left: 0;
+}
 .contact[hidden] {
   display: none;
 }

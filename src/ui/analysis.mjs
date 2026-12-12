@@ -153,7 +153,7 @@ export function airspace(s, v, tracks, now) {
     .join('')
   return `<main class="split flight"><article class="workspace">
     <div class="bar"><h2>${icon('plane', 20)}Airspace</h2>${stamp(s, 'adsb')}<div class="spacer"></div>${s.inputs.sbs && s.config.source !== 'demo' ? btn('dialog', 'inputs', icon('config', 16), 'Configure independent SBS feed', 'outlined') : '<small class="optional">1090 MHz</small>'}${control(s, 'adsb')}</div>
-    <div class="map"><canvas id="sound"></canvas>${s.flights
+    <div class="map"><img class="terrain" src="./puget.webp" width="1000" height="1400" draggable="false" alt=""><canvas id="sound"></canvas>${s.flights
       .filter(located)
       .map((a) => contact(a, a === f))
       .join('')}
@@ -164,97 +164,6 @@ export function airspace(s, v, tracks, now) {
     ${f ? flightFacts(f, tracks.get(f.hex), now) : intro}
     <div class="section"><h2>${icon('plane', 17)}Aircraft <em>${s.flights.length}</em></h2><small>ft &nbsp; / &nbsp; kt</small></div>
     <div class="list">${items}</div></aside></main>`
-}
-export function project(center, zoom, w, h) {
-  const factor = Math.max(0.01, Math.cos((center.lat * Math.PI) / 180))
-  const nm = (w * zoom) / (1.48 * 0.674 * 60)
-  return {
-    nm,
-    point: (lat, lon) => [
-      w / 2 + (((lon - center.lon + 540) % 360) - 180) * 60 * nm * factor,
-      h / 2 - (lat - center.lat) * 60 * nm
-    ]
-  }
-}
-export function mapChart(el, s, v, tracks) {
-  const [c, w, h] = frameCanvas(el)
-  const { nm, point } = project(s.center, v.mapZoom, w, h)
-  c.fillStyle = '#101820'
-  c.fillRect(0, 0, w, h)
-  const [x, y] = point(47.57, -122.38)
-  const width = w * v.mapZoom
-  if (Math.abs(x - w / 2) < (w + width) / 2 && Math.abs(y - h / 2) < (h + width * 1.4) / 2) {
-    c.save()
-    c.translate(x - width / 2, y - width * 0.7)
-    c.scale(v.mapZoom, v.mapZoom)
-    sound(c, w, w * 1.4)
-    c.restore()
-  }
-  if (v.rings) {
-    c.save()
-    c.textAlign = 'center'
-    c.font = '11px Code'
-    const step = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((n) => nm * n > w / 18) ?? 500
-    for (let n = step; n * nm < Math.hypot(w, h) / 2; n += step) {
-      c.strokeStyle = '#b7c8d373'
-      c.lineWidth = 0.85
-      c.setLineDash([3, 4])
-      c.beginPath()
-      c.arc(w / 2, h / 2, n * nm, 0, Math.PI * 2)
-      c.stroke()
-      c.fillStyle = '#acbfce'
-      c.fillText(n + ' NM', w / 2 - n * nm * 0.866, h / 2 + n * nm * 0.5 - 4)
-    }
-    c.setLineDash([])
-    c.beginPath()
-    c.arc(w / 2, h / 2, 5, 0, Math.PI * 2)
-    c.fillStyle = orange
-    c.fill()
-    c.beginPath()
-    c.arc(w / 2, h / 2, 10, 0, Math.PI * 2)
-    c.strokeStyle = orange
-    c.stroke()
-    c.restore()
-  }
-  if (v.mapZoom >= 0.5)
-    for (const [lat, lon, id] of [
-      [47.45, -122.31, 'SEA'],
-      [47.91, -122.28, 'PAE'],
-      [47.53, -122.3, 'BFI'],
-      [47.27, -122.58, 'TIW']
-    ]) {
-      const [x, y] = point(lat, lon)
-      c.fillStyle = '#a6bbc9'
-      c.fillRect(x - 2, y - 3, 4, 8)
-      c.font = '11px Code'
-      c.textAlign = 'left'
-      c.fillText(id, x + 7, y + 5)
-    }
-  const visible = new Map(s.flights.filter(located).map((f) => [f.hex, f]))
-  el.parentNode.querySelectorAll('.contact').forEach((button) => {
-    const f = visible.get(button.dataset.v)
-    if (!f) {
-      button.hidden = true
-      return
-    }
-    const [x, y] = point(f.lat, f.lon)
-    button.style.left = x + 'px'
-    button.style.top = y + 'px'
-    button.classList.toggle('west', x > w - 110)
-    button.hidden = x < 0 || x > w || y < 0 || y > h
-    const trail = tracks.get(f.hex)
-    c.beginPath()
-    let last = 0
-    for (const p of trail) {
-      if (!located(p)) continue
-      if (p.seen - last > 12000) c.moveTo(...point(p.lat, p.lon))
-      else c.lineTo(...point(p.lat, p.lon))
-      last = p.seen
-    }
-    c.lineWidth = 1.5
-    c.strokeStyle = button.classList.contains('tracked') ? orange : '#eeeade88'
-    c.stroke()
-  })
 }
 
 export function detections(s, v, now) {

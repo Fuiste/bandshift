@@ -19,7 +19,7 @@ await build({
   ...options,
   entryPoints: { main: 'src/main.ts', preload: 'src/preload.ts', cli: 'src/terminal.ts' }
 })
-for (const asset of ['console.css', 'workspaces.css', 'graphics.js', 'plates.js', 'sound.js', 'fonts'])
+for (const asset of ['console.css', 'workspaces.css', 'graphics.js', 'plates.js', 'fonts'])
   cpSync('design/' + asset, 'dist/design/' + asset, { recursive: true })
 cpSync('src/ui', 'dist/ui', { recursive: true, filter: (path) => !path.endsWith('tests') })
 const licenses = ['effect', 'electron'].map(
