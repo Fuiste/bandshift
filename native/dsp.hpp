@@ -75,17 +75,18 @@ public:
     }
 };
 
-// Shifted, Hann-windowed spectrum. Eight snapshots per frame with peak hold
-// for short bursts. Bin 1024 is the hardware center. Full scale = unit phasor.
+// Shifted, Hann-windowed spectrum. Half-overlap covers brief transmissions
+// even near a window edge. Bin 1024 is center. Full scale = unit phasor.
 class Spectrum {
 public:
     static constexpr unsigned size = 2048, period = sampleRate/20;
     using Bins = std::array<uint8_t, size>;
 private:
-    std::array<IQ, size> buffer{};
+    std::array<IQ, size> history{}, buffer{};
     std::array<IQ, size/2> roots{};
     std::array<float, size> window{}, powers{};
-    unsigned position = 0;
+    unsigned position = 0, write = 0;
+    bool primed = false;
 
     void transform() {
         for (unsigned i = 1, j = 0; i < size; ++i) {
@@ -114,12 +115,18 @@ public:
     }
 
     bool push(IQ x) {
-        unsigned n = position % (period/8);
-        if (n < size) {
-            buffer[n] = x * window[n];
-            if (n + 1 == size) transform();
+        history[write++] = x;
+        if (write == size) {
+            write = 0;
+            primed = true;
         }
-        if (++position < period) return false;
+        ++position;
+        if (primed && (write % (size/2) == 0 || position == period)) {
+            for (unsigned i = 0; i < size; ++i)
+                buffer[i] = history[(write+i)%size] * window[i];
+            transform();
+        }
+        if (position < period) return false;
         position = 0;
         return true;
     }

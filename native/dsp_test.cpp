@@ -48,6 +48,11 @@ int main() {
                 "spectrum cadence");
     require(std::abs(fft.read(bins) + 6.0206) < .01, "incorrect dbfs");
     require(std::max_element(bins.begin(),bins.end()) - bins.begin() == 1024-175, "unshifted fft");
+    Spectrum hunt;
+    for (unsigned n = 0; n < Spectrum::period; ++n)
+        hunt.push(n>=6300 && n<10396 ? phasor(2*pi*91*n/Spectrum::size)*.5f : IQ{});
+    require(std::abs(hunt.read(bins) + 6.0206) < .01 && bins[1024+91] >= 242,
+            "missed isolated burst between snapshots");
     for (Mode m : {Mode::WFM, Mode::NFM, Mode::AM, Mode::USB, Mode::LSB, Mode::CW})
         checkTone(m);
     checkTone(Mode::WFM, 0);
