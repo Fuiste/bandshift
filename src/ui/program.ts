@@ -1,4 +1,4 @@
-import type { Command, Config, Plan, Entry } from '../domain.ts'
+import type { ClientCommand, Config, Plan, Entry } from '../domain.ts'
 import type { Snapshot } from '../contract.ts'
 import {
   initialView,
@@ -19,7 +19,7 @@ import { previewMemories } from './memories.ts'
 import { projects } from './projects.ts'
 import type { Dialog, Message, Result } from './messages.ts'
 
-type Write = Exclude<Command, { op: 'plan' | 'events' | 'apply' }>
+type Write = Exclude<typeof ClientCommand.Type, { op: 'plan' | 'events' | 'apply' }>
 type NextDialog = Extract<Dialog, { config: Config }>['kind']
 export type Request =
   | { kind: 'station'; input: Write; notice?: string; then?: NextDialog }
