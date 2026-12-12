@@ -39,8 +39,8 @@ A filter such as `driver=rtlsdr,serial=00000001` must match one receiver. An emp
 
 ### files and network
 
-- Replay expects interleaved unsigned 8-bit I then Q, 2.4 million complex samples per second, an even byte count and at least 8192 bytes. Set the original recording center in Hz. Audio can tune within ±1.1 MHz while its passband fits the capture. ADS-B uses a centered recording. The station loops files and paces playback.
-- An [rtl_tcp](https://github.com/osmocom/rtl-sdr/blob/master/src/rtl_tcp.c) endpoint uses `hostname:port` or `IPv4:port`. The station checks the `RTL0` header and sends rate, frequency and gain requests. The stream has no tuning readback. Use a trusted endpoint because basic `rtl_tcp` has no transport encryption or authentication.
+- Replay expects interleaved unsigned 8-bit I then Q, 2.4 million complex samples per second, an even byte count and at least 240,000 bytes (50 ms). Set the original recording center in Hz. Audio can tune within ±1.1 MHz while its passband fits the capture. ADS-B uses a centered recording. The station plays one pass at the original rate. Start again to replay.
+- An [rtl_tcp](https://github.com/osmocom/rtl-sdr/blob/master/src/rtl_tcp.c) endpoint uses `hostname:port` or `IPv4:port`. The station checks the `RTL0` header and sends rate, frequency and gain requests. It discards the initial data for at least 100 ms and 240,000 sample pairs. The stream has no tuning readback. Use a trusted endpoint because basic `rtl_tcp` has no transport encryption or authentication.
 - Demo runs inside the station. It can exercise controls without a DLL or receiver. It supplies no raw I/Q.
 
 ## signal path

@@ -395,7 +395,8 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
         if (cmd.kind === 'audio' && cfg.job !== 'listen')
           throw Error('This job has no demodulated audio')
         if (cmd.kind === 'iq') {
-          if (cfg.source === 'demo') throw Error('Raw I/Q needs a radio or file input')
+          if (cfg.source === 'file' || cfg.source === 'demo')
+            throw Error('Raw I/Q recording requires a live receiver')
           await change(cfg, true)
         }
         capture = openCapture(
@@ -425,8 +426,9 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
     recover: async (id: number, message: string) => {
       if (epoch !== id) return
       await release()
-      warn(message)
-      store.commit('input.lost', {})
+      if (message === 'Replay complete') error = null
+      else warn(message)
+      store.commit(message === 'Replay complete' ? 'replay.ended' : 'input.lost', {})
       broadcast()
     }
   }
