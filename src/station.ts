@@ -1,9 +1,11 @@
+import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import {
   Clock,
   Context,
   Deferred,
   Effect,
   Exit,
+  FileSystem,
   Layer,
   PubSub,
   Queue,
@@ -14,7 +16,6 @@ import {
 } from 'effect'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import { statSync } from 'node:fs'
 import {
   appendEntry,
   Command,
@@ -70,6 +71,7 @@ const sameExceptHz = (a: Config, b: Config) =>
 // One scoped fiber owns the following state. It never runs inside an HTTP
 // request fiber, so closing a client cannot interrupt a partially applied tune.
 export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Options) {
+  const fs = yield* FileSystem.FileSystem
   const store = yield* Store
   const radio = yield* Radio
   const owner = yield* Effect.acquireRelease(Scope.make(), close)
@@ -320,10 +322,9 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
         if (next.tcp) yield* attempt('command', () => tcpAddress(next.tcp))
         if (next.sbs) yield* attempt('command', () => tcpAddress(next.sbs))
         if (next.file && (old.file !== next.file || old.fileHz !== next.fileHz)) {
-          const valid = yield* attempt(
-            'command',
-            () => isAbsolute(next.file) && statSync(next.file).isFile()
-          )
+          const valid =
+            isAbsolute(next.file) &&
+            (yield* fs.stat(next.file).pipe(Effect.mapError(fault('storage')))).type === 'File'
           if (!valid) return yield* invalid('Select a local I/Q capture file')
           next.fileHz = (yield* sigmfCenter(next.file)) ?? next.fileHz
         }
@@ -494,5 +495,6 @@ export class Station extends Context.Service<Station, Effect.Success<ReturnType<
 ) {}
 export const stationLayer = (options: Options, drivers: Layer.Layer<Radio> = radioLayer) =>
   Layer.effect(Station, makeStation(options)).pipe(
-    Layer.provide(Layer.merge(storeLayer(options.dir), drivers))
+    Layer.provide(Layer.merge(storeLayer(options.dir), drivers)),
+    Layer.provide(NodeFileSystem.layer)
   )

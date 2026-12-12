@@ -1,19 +1,11 @@
 import { captureFolder, wavHeader } from './captures.ts'
 export { captureFolder, wavHeader } from './captures.ts'
-import { Context, Effect, Layer, Schema } from 'effect'
-import { attempt } from './fault.ts'
+import { Context, Effect, FileSystem, Layer, Schema } from 'effect'
+import { attempt, failure, fault, type Fault } from './fault.ts'
 import { EventsPage } from './contract.ts'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import {
-  closeSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  statfsSync,
-  writeFileSync,
-  writeSync
-} from 'node:fs'
+import { statfs } from 'node:fs'
 import { basename, join } from 'node:path'
 import {
   audioRate,
@@ -36,12 +28,13 @@ const storage = <A>(run: () => A) => attempt('storage', run)
 // Each transaction and its projection update are synchronous and indivisible.
 // The handle is already registered for cleanup when recovery or migrations run.
 export const openStore = Effect.fn('Store.open')(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem
+  yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 }).pipe(Effect.mapError(fault('storage')))
   const db = yield* Effect.acquireRelease(
     storage(() => {
-      mkdirSync(dir, { recursive: true, mode: 0o700 })
       return new DatabaseSync(join(dir, 'session.sqlite'))
     }),
-    (db) => storage(() => db.close()).pipe(Effect.orDie)
+    (db) => storage(() => db.close()).pipe(Effect.catch((error) => Effect.logError(error)))
   )
   let { stored, cursor } = yield* storage(() => {
     db.exec(
@@ -117,24 +110,36 @@ export class Store extends Context.Service<Store, Effect.Success<ReturnType<type
 export const storeLayer = (dir: string) => Layer.effect(Store, openStore(dir))
 
 export const utc = (t: number) => new Date(t).toISOString().slice(11, 19)
-function createWriter(dir: string, c: Config, kind: Recording['kind'], started: number, center = c.hz) {
-  const iq = kind === 'iq',
-    id = randomUUID(),
-    folder = captureFolder(dir)
-  mkdirSync(folder, { recursive: true })
-  const path = join(
-    folder,
-    new Date(started).toISOString().replace(/[:.]/g, '-') + '-' + c.hz + '-' + id.slice(0, 8)
-  )
-  const file = path + (iq ? '.sigmf-data' : '.wav')
-  const free = statfsSync(folder)
-  const limit = Math.min(free.bavail * free.bsize - 256 * 1024 ** 2, iq ? 8 * 1024 ** 3 : 2 * 1024 ** 3)
-  if (limit < 16 * 1024 ** 2) throw Error('Low disk space. At least 272 MiB free required.')
-  const fd = openSync(file, 'wx', 0o600)
-  try {
-    if (!iq) writeSync(fd, wavHeader(0))
+
+const freeBytes = (dir: string) =>
+  Effect.callback<number, Fault>((resume) => {
+    statfs(dir, (error, result) =>
+      resume(
+        error ? Effect.fail(fault('capture')(error)) : Effect.succeed(result.bavail * result.bsize)
+      )
+    )
+  })
+
+export const openCapture = Effect.fn('Capture.open')(
+  function* (dir: string, c: Config, kind: Recording['kind'], started: number, center = c.hz) {
+    const fs = yield* FileSystem.FileSystem
+    const iq = kind === 'iq',
+      id = randomUUID(),
+      folder = captureFolder(dir)
+    yield* fs.makeDirectory(folder, { recursive: true, mode: 0o700 })
+    const path = join(
+      folder,
+      new Date(started).toISOString().replace(/[:.]/g, '-') + '-' + c.hz + '-' + id.slice(0, 8)
+    )
+    const file = path + (iq ? '.sigmf-data' : '.wav')
+    const free = yield* freeBytes(folder)
+    const limit = Math.min(free - 256 * 1024 ** 2, iq ? 8 * 1024 ** 3 : 2 * 1024 ** 3)
+    if (limit < 16 * 1024 ** 2)
+      return yield* failure('capture', 'Low disk space. At least 272 MiB free required.')
+    const handle = yield* fs.open(file, { flag: 'wx', mode: 0o600 })
+    if (!iq) yield* handle.writeAll(wavHeader(0))
     else
-      writeFileSync(
+      yield* fs.writeFileString(
         path + '.sigmf-meta',
         JSON.stringify(
           {
@@ -159,83 +164,77 @@ function createWriter(dir: string, c: Config, kind: Recording['kind'], started: 
         ),
         { flag: 'wx' }
       )
-  } catch (e) {
-    closeSync(fd)
-    throw e
-  }
-  let size = 0,
-    closed = false
-  function write(data: Buffer) {
-    if (size + data.length > limit) throw Error('Capture limit reached. Valid prefix saved.')
-    let offset = 0
-    while (offset < data.length) {
-      const written = writeSync(fd, data, offset)
-      if (written === 0) throw Error('Capture write stalled')
-      offset += written
-      size += written
-    }
-    if (!iq && size % (audioRate * 2 * 5) < data.length) writeSync(fd, wavHeader(size), 0, 44, 0)
-  }
-  function finish(): Entry {
-    if (closed) throw Error('Already closed')
-    closed = true
-    try {
-      if (!iq) writeSync(fd, wavHeader(size), 0, 44, 0)
-    } finally {
-      closeSync(fd)
-    }
-    const seconds = size / 2 / (iq ? rate : audioRate)
-    return {
-      id,
-      hz: c.hz,
-      mode: c.mode,
-      name: c.hz / 1e6 + ' MHz · ' + c.mode,
-      kind: iq ? 'I/Q' : 'Audio',
-      time: utc(started),
-      detail: seconds.toFixed(1) + ' s · ' + (iq ? '2.4 MS/s' : '48 kHz'),
-      file
-    }
-  }
-  return {
-    info: { kind, started },
-    write,
-    finish,
-    close: () => {
-      if (!closed) finish()
-    }
-  }
-}
 
-export const openCapture = Effect.fn('Capture.open')(function* (
-  dir: string,
-  c: Config,
-  kind: Recording['kind'],
-  started: number,
-  center = c.hz
-) {
-  const writer = yield* Effect.acquireRelease(
-    attempt('capture', () => createWriter(dir, c, kind, started, center)),
-    (w) => attempt('capture', w.close).pipe(Effect.catch((error) => Effect.logError(error)))
-  )
-  return {
-    info: writer.info,
-    write: (data: Buffer) => attempt('capture', () => writer.write(data)),
-    finish: attempt('capture', writer.finish)
-  }
-})
+    let size = 0,
+      finished = false
+    const flushHeader = Effect.gen(function* () {
+      yield* handle.seek(0n, 'start')
+      yield* handle.writeAll(wavHeader(size))
+      yield* handle.seek(BigInt(44 + size), 'start')
+    })
+    const write = (data: Buffer) =>
+      Effect.gen(function* () {
+        if (finished) return yield* failure('capture', 'Already closed')
+        if (size + data.length > limit)
+          return yield* failure('capture', 'Capture limit reached. Valid prefix saved.')
+        // Preserve the last complete sample block if a partial write fails.
+        yield* handle.writeAll(data).pipe(Effect.tapError(() => handle.truncate((iq ? 0 : 44) + size)))
+        size += data.length
+        if (!iq && size % (audioRate * 2 * 5) < data.length) yield* flushHeader
+      }).pipe(Effect.mapError(fault('capture')), Effect.uninterruptible)
+
+    const finish = Effect.gen(function* () {
+      if (finished) return yield* failure('capture', 'Already closed')
+      if (!iq) yield* flushHeader
+      yield* handle.sync
+      finished = true
+      const seconds = size / 2 / (iq ? rate : audioRate)
+      return {
+        id,
+        hz: c.hz,
+        mode: c.mode,
+        name: c.hz / 1e6 + ' MHz · ' + c.mode,
+        kind: iq ? 'I/Q' : 'Audio',
+        time: utc(started),
+        detail: seconds.toFixed(1) + ' s · ' + (iq ? '2.4 MS/s' : '48 kHz'),
+        file
+      } satisfies Entry
+    }).pipe(Effect.mapError(fault('capture')), Effect.uninterruptible)
+    // Register after the handle so the header is valid before the scope closes the file.
+    yield* Effect.addFinalizer(() =>
+      finished ? Effect.void : finish.pipe(Effect.catch((error) => Effect.logError(error)))
+    )
+    return { info: { kind, started }, write, finish }
+  },
+  Effect.mapError(fault('capture'))
+)
 export type Capture = Effect.Success<ReturnType<typeof openCapture>>
 
-export const sigmfCenter = (file: string) =>
-  attempt('storage', () => {
-    if (!file.toLowerCase().endsWith('.sigmf-data')) return undefined
-    const data = JSON.parse(readFileSync(file.slice(0, -4) + 'meta', 'utf8'))
-    if (data.global?.['core:sample_rate'] !== rate || data.global?.['core:datatype'] !== 'cu8')
-      throw Error('Expected SigMF cu8 at 2.4 MS/s')
-    const center = data.captures?.[0]?.['core:frequency']
-    if (!Number.isSafeInteger(center) || center <= 0)
-      throw Error('Missing SigMF center for ' + basename(file))
-    return center as number
-  })
+const readSigmf = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      global: Schema.Struct({
+        'core:sample_rate': Schema.Literal(rate),
+        'core:datatype': Schema.Literal('cu8')
+      }),
+      captures: Schema.Array(Schema.Struct({ 'core:frequency': Schema.optional(Schema.Int) }))
+    })
+  )
+)
+export const sigmfCenter = Effect.fn('Capture.metadata')(function* (file: string) {
+  if (!file.toLowerCase().endsWith('.sigmf-data')) return undefined
+  const fs = yield* FileSystem.FileSystem
+  const metadata = yield* fs
+    .readFileString(file.slice(0, -4) + 'meta')
+    .pipe(Effect.mapError(fault('storage')))
+  const data = yield* readSigmf(metadata).pipe(
+    Effect.mapError(() => failure('storage', 'Expected SigMF cu8 at 2.4 MS/s'))
+  )
+  const center = data.captures[0]?.['core:frequency']
+  if (!center || center <= 0 || center > 4200000000)
+    return yield* failure('storage', 'Missing SigMF center for ' + basename(file))
+  return center
+})
 export function history(capacity = audioRate * 60) {
   const ring = Buffer.alloc(capacity)
   let head = 0,

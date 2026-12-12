@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -166,8 +167,10 @@ test(
       }).pipe(Effect.scoped, Effect.provide(stationLayer({ dir, exe: '-' }, radio)))
     )
     assert.equal(closes, 1)
-    const entries = Effect.runSync(
-      Effect.scoped(openStore(dir).pipe(Effect.map((s) => s.value.journal)))
+    const entries = await Effect.runPromise(
+      Effect.scoped(openStore(dir).pipe(Effect.map((s) => s.value.journal))).pipe(
+        Effect.provide(NodeFileSystem.layer)
+      )
     )
     assert.equal(entries.length, 1)
     assert.equal(readFileSync(entries[0]!.file!).readUInt32LE(40), 960)
