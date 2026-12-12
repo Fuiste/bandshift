@@ -101,6 +101,39 @@ test('audio and spectrum subscriptions are disjoint', () => {
   assert.throws(() => formatStream('station watch', { type: 'error', message: 'detached' }), /detached/)
 })
 
+test('SBS settings and flight observations do not retune the listening job', async () => {
+  const f = fixture()
+  await f.run('inputs', 'set', '--sbs', '127.0.0.1:30003')
+  await f.run('inputs', 'set', '--sbs', 'off')
+  assert.deepEqual(f.calls, [
+    { op: 'inputs', sbs: '127.0.0.1:30003' },
+    { op: 'inputs', sbs: '' }
+  ])
+  const state = {
+    ...defaults,
+    running: true,
+    revision: 8,
+    device: 'demo',
+    recording: null,
+    error: null,
+    feed: 'connected' as const,
+    sources: [],
+    bursts: [],
+    sensors: [],
+    vessels: [],
+    drops: 0,
+    frames: 0,
+    flights: [{ hex: 'ABC123', origin: 'sbs' as const, seen: 1 }]
+  }
+  assert.equal(state.config.job, 'listen')
+  const list = await execute(parse(['flights', 'list']), async (command) => {
+    assert.equal(command.op, 'status')
+    return state
+  })
+  assert.deepEqual(list.value, state.flights)
+  assert.deepEqual(formatStream('flights watch', { type: 'status', state }), state.flights)
+})
+
 test('explicit import path previews before any bank mutation and never edits the input', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'bandshift-cli-'))
   const path = join(dir, 'frequency_manager_config.json')

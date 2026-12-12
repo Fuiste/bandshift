@@ -16,6 +16,7 @@ const help = [
   '  apply ID --revision N       apply the reviewed plan',
   '  stop | station shutdown     release the receiver or shut down the station',
   '  inputs set --tcp HOST:PORT | --soapy ARGS | --file PATH [--center HZ]',
+  '  inputs set --sbs HOST:PORT|off  follow a separate BaseStation flight feed',
   '  center LAT LON              set the map center',
   '  record audio|iq|stop|list | clip | log list | log pin NAME [--detail TEXT]',
   '  memory list | memory add NAME [HZ] [--mode MODE] | memory remove NAME',
@@ -207,14 +208,15 @@ export async function execute(input: Input, send: Send): Promise<Result> {
       expect(2)
       return result({ op: 'center', lat: numeric(a), lon: numeric(b) })
     case 'inputs set':
-      expect(0, ['tcp', 'soapy', 'file', 'center'])
-      if (!(f.tcp || f.soapy || f.file)) throw Error('Choose --tcp, --soapy or --file')
+      expect(0, ['tcp', 'soapy', 'file', 'center', 'sbs'])
+      if (!(f.tcp || f.soapy || f.file || f.sbs)) throw Error('Choose --tcp, --soapy, --file or --sbs')
       if (f.center && !f.file) throw Error('--center needs --file')
       if (f.file && !f.center && !/\.sigmf-data$/i.test(f.file))
         throw Error('Raw I/Q needs --center HZ')
       return result({
         op: 'inputs',
         ...(f.tcp && { tcp: f.tcp }),
+        ...(f.sbs && { sbs: f.sbs === 'off' ? '' : f.sbs }),
         ...(f.soapy && { soapy: f.soapy }),
         ...(f.file && { file: resolve(f.file) }),
         ...(f.center && { fileHz: numeric(f.center) })
