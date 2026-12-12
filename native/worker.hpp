@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include "dsp.hpp"
+#include "adsb.hpp"
 
 namespace bandshift {
 
@@ -131,6 +132,7 @@ inline void ready(const Options& o, const Identity& id, uint32_t frequency, cons
 class Session {
     Spectrum fft;
     std::optional<Demodulator> demod;
+    std::optional<AdsbDecoder> adsb;
     std::array<int16_t,960> pcm{};
     size_t used = 0;
     std::vector<uint8_t> capture;
@@ -149,13 +151,16 @@ class Session {
 
 public:
     explicit Session(const Options& o) : record(o.iq) {
-        if (o.mode == Mode::ADSB) throw std::runtime_error("decoder unavailable");
-        if (o.mode != Mode::IQ) demod.emplace(o.mode, o.width, o.offset, o.squelch);
+        if (o.mode == Mode::ADSB) adsb.emplace();
+        else if (o.mode != Mode::IQ) demod.emplace(o.mode, o.width, o.offset, o.squelch);
         if (record) capture.reserve(131072);
     }
 
     void push(const uint8_t* bytes, size_t n) {
         check(n%2 == 0, "truncated iq sample");
+        if (adsb) adsb->push(bytes, n, [](const std::string& json) {
+            emit("{\"type\":\"adsb\"," + json.substr(1));
+        });
         if (record) {
             for (size_t pos = 0; pos < n;) {
                 auto count = std::min(n-pos, 131072-capture.size());
