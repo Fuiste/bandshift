@@ -9,7 +9,7 @@ import {
   HttpServerRequest,
   HttpServerResponse as Response
 } from 'effect/http'
-import { apiVersion, endpoint, pack } from './protocol.ts'
+import { apiVersion, endpoint, pack, profilePlatform, type Endpoint } from './protocol.ts'
 import { Station, stationLayer } from './station.ts'
 
 export const workerPath = () =>
@@ -115,7 +115,7 @@ const routes = Effect.fn('StationServer.routes')(function* (
 // Acquire the pipe before opening the profile so racing clients cannot
 // start two stations. The enclosing scope owns every connected peer.
 export const listen = Effect.fn('StationServer.listen')(function* <E>(
-  { socketPath, key }: ReturnType<typeof endpoint>,
+  { socketPath, key }: Endpoint,
   station: Layer.Layer<Station, E>
 ) {
   const node = createServer({
@@ -137,8 +137,8 @@ export const listen = Effect.fn('StationServer.listen')(function* <E>(
 export const serve = (profile: string) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const ep = yield* Effect.try(() => endpoint(profile))
+      const ep = yield* endpoint(profile)
       const shutdown = yield* listen(ep, stationLayer({ dir: ep.dir, exe: workerPath() }))
       yield* shutdown
     })
-  )
+  ).pipe(Effect.provide(profilePlatform))

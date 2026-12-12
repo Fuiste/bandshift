@@ -1,15 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import * as NodeChildProcessSpawner from '@effect/platform-node/NodeChildProcessSpawner'
-import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as NodeHttpClient from '@effect/platform-node/NodeHttpClient'
-import * as NodePath from '@effect/platform-node/NodePath'
 import { Context, Data, Effect, Layer, Predicate, Schedule, Semaphore, Stream } from 'effect'
 import { HttpClient, HttpClientRequest as Request, type HttpClientResponse } from 'effect/http'
 import { ChildProcess } from 'effect/process'
 import { decodeReplyEffect, type Reply, type StationEvent } from './contract.ts'
 import type { Command } from './domain.ts'
-import { apiVersion, endpoint, unpack } from './protocol.ts'
+import { apiVersion, endpoint, profilePlatform, unpack } from './protocol.ts'
 
 export type { StationEvent } from './contract.ts'
 
@@ -54,11 +52,7 @@ const launch = (profile: string) =>
     yield* child.unref
   }).pipe(
     Effect.scoped,
-    Effect.provide(
-      NodeChildProcessSpawner.layer.pipe(
-        Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))
-      )
-    ),
+    Effect.provide(NodeChildProcessSpawner.layer.pipe(Layer.provide(profilePlatform))),
     Effect.mapError(clientError)
   )
 
@@ -155,11 +149,12 @@ export const clientLayer = (
   start = launch(profile)
 ): Layer.Layer<StationClient, ClientError> =>
   Layer.unwrap(
-    Effect.try({ try: () => endpoint(profile), catch: clientError }).pipe(
+    endpoint(profile).pipe(
+      Effect.mapError(clientError),
       Effect.map(({ key, socketPath }) =>
         Layer.effect(StationClient, makeClient(key, start)).pipe(
           Layer.provide(NodeHttpClient.layerUndiciOptions({ connect: { socketPath } }))
         )
       )
     )
-  )
+  ).pipe(Layer.provide(profilePlatform))

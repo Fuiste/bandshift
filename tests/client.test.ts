@@ -8,13 +8,15 @@ import { join } from 'node:path'
 import { Effect, Stream } from 'effect'
 import { ClientError, clientLayer, StationClient } from '../src/client.ts'
 import { defaultConfig } from '../src/domain.ts'
-import { endpoint, pack } from '../src/protocol.ts'
+import { profilePlatform, endpoint, pack } from '../src/protocol.ts'
 
-function fixture(t: TestContext, handler: RequestListener) {
+async function fixture(t: TestContext, handler: RequestListener) {
   const dir = mkdtempSync(join(tmpdir(), 'bandshift-client-'))
   const previous = process.env.BANDSHIFT_HOME
   process.env.BANDSHIFT_HOME = dir
-  const { socketPath, key } = endpoint('fixture')
+  const { socketPath, key } = await Effect.runPromise(
+    endpoint('fixture').pipe(Effect.provide(profilePlatform))
+  )
   const server = createServer((req, res) => {
     assert.equal(req.headers.authorization, 'Bearer ' + key)
     handler(req, res)
@@ -38,7 +40,7 @@ function fixture(t: TestContext, handler: RequestListener) {
 test('client starts a missing station once, sends v1 requests and checks replies', async (t) => {
   const ids: unknown[] = []
   const plan = { id: 'station-plan', config: defaultConfig, impacts: [], revision: 3 }
-  const start = fixture(t, (req, res) => {
+  const start = await fixture(t, (req, res) => {
     if (req.url === '/ready') return res.end('{"version":1}')
     assert.equal(req.url, '/command')
     assert.equal(req.method, 'POST')
@@ -79,7 +81,7 @@ test(
   async (t) => {
     const closed = Promise.withResolvers<void>()
     const event = { type: 'audio' as const, pcm: Buffer.from([1, 2, 3, 4]) }
-    const start = fixture(t, (req, res) => {
+    const start = await fixture(t, (req, res) => {
       if (req.url === '/ready') return res.end('{"version":1}')
       assert.equal(req.url, '/stream')
       res.once('close', closed.resolve)
@@ -97,7 +99,7 @@ test(
 )
 
 test('shutdown never launches a missing station and version mismatch prevents writes', async (t) => {
-  const start = fixture(t, (req, res) => {
+  const start = await fixture(t, (req, res) => {
     assert.equal(req.url, '/ready')
     res.end('{"version":2}')
   })

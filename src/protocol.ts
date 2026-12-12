@@ -1,33 +1,74 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import * as nodePath from 'node:path'
+import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
+import * as NodePath from '@effect/platform-node/NodePath'
+import { Data, Effect, FileSystem, Layer, Path, Schedule } from 'effect'
 import { decodeControl, type StationEvent } from './contract.ts'
+
 export const apiVersion = 1
 export const profileName = (name: string) => {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/.test(name))
     throw Error('Use a simple profile name of 1–40 letters, digits, _ or -')
   return name
 }
-export function endpoint(profile: string) {
-  const dir = resolve(
-    process.env.BANDSHIFT_HOME || join(process.env.LOCALAPPDATA || homedir(), 'Bandshift', 'stations'),
+export const profileDirectory = (
+  profile: string,
+  path: Pick<Path.Path, 'join' | 'resolve'> = nodePath
+) =>
+  path.resolve(
+    process.env.BANDSHIFT_HOME ||
+      path.join(process.env.LOCALAPPDATA || homedir(), 'Bandshift', 'stations'),
     profileName(profile)
   )
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const file = join(dir, 'station.key')
-  try {
-    writeFileSync(file, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
-  }
-  const key = readFileSync(file, 'utf8').trim()
-  if (!/^[\da-f]{64}$/.test(key)) throw Error('Station key unavailable')
+
+export const profilePlatform = Layer.merge(NodeFileSystem.layer, NodePath.layer)
+class ProfileError extends Data.TaggedError('ProfileError')<{ message: string }> {}
+
+export const endpoint = Effect.fn('Station.endpoint')(function* (profile: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const dir = yield* Effect.try({
+    try: () => profileDirectory(profile, path),
+    catch: (e) => new ProfileError({ message: e instanceof Error ? e.message : String(e) })
+  })
+  yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 })
+  const file = path.join(dir, 'station.key')
+  // Publish only complete keys. Linking the staged file is atomic, never
+  // replaces a racing creator's key, and keeps the scope on one filesystem.
+  const create = Effect.scoped(
+    Effect.gen(function* () {
+      const tmp = yield* fs.makeTempDirectoryScoped({ directory: dir, prefix: '.key-' })
+      const staged = path.join(tmp, 'station.key')
+      yield* fs.writeFileString(staged, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
+      yield* fs.link(staged, file).pipe(
+        Effect.catchIf(
+          (e) => e.reason._tag === 'AlreadyExists',
+          () => Effect.void
+        )
+      )
+    })
+  )
+  const read = fs.readFileString(file)
+  const key = yield* read.pipe(
+    Effect.catchIf(
+      (e) => e.reason._tag === 'NotFound',
+      () => Effect.andThen(create, read)
+    ),
+    Effect.map((raw) => raw.trim()),
+    Effect.filterOrFail(
+      (key) => /^[\da-f]{64}$/.test(key),
+      () => new ProfileError({ message: 'Station key unavailable' })
+    ),
+    // Older v1 clients create the final file before writing its contents.
+    Effect.retry({ schedule: Schedule.spaced(20), times: 5, while: (e) => e instanceof ProfileError })
+  )
   const id = createHash('sha256').update(key).digest('hex').slice(0, 32)
   const socketPath =
-    process.platform === 'win32' ? '\\\\.\\pipe\\bandshift-' + id : join(dir, 'station.sock')
+    process.platform === 'win32' ? '\\\\.\\pipe\\bandshift-' + id : path.join(dir, 'station.sock')
   return { dir, key, socketPath }
-}
+})
+export type Endpoint = Effect.Success<ReturnType<typeof endpoint>>
 export function pack(e: StationEvent) {
   const b = e.type === 'audio' ? e.pcm : e.type === 'spectrum' ? e.bins : Buffer.from(JSON.stringify(e))
   const n = e.type === 'spectrum' ? 9 : 5

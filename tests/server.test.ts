@@ -8,12 +8,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
 import { clientLayer, StationClient } from '../src/client.ts'
-import { endpoint } from '../src/protocol.ts'
+import { profilePlatform, endpoint } from '../src/protocol.ts'
 import { Radio } from '../src/radio.ts'
 import { listen } from '../src/server.ts'
 import { stationLayer } from '../src/station.ts'
 
-function fixture(t: TestContext) {
+async function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'bandshift-server-'))
   const previous = process.env.BANDSHIFT_HOME
   process.env.BANDSHIFT_HOME = dir
@@ -22,7 +22,7 @@ function fixture(t: TestContext) {
     else process.env.BANDSHIFT_HOME = previous
     rmSync(dir, { recursive: true, force: true })
   })
-  const ep = endpoint('fixture')
+  const ep = await Effect.runPromise(endpoint('fixture').pipe(Effect.provide(profilePlatform)))
   const radio = Layer.succeed(Radio, {
     open: () => Effect.die('unexpected tune'),
     scan: () => Effect.succeed([])
@@ -36,7 +36,7 @@ test(
   'v1 pipe enforces bearer, route, request id, JSON and body limits',
   { timeout: 5000 },
   async (t) => {
-    const { ep, station } = fixture(t)
+    const { ep, station } = await fixture(t)
     const raw = (path: string, body?: string, id = 'v1', token = ep.key) =>
       Effect.promise(
         () =>
@@ -81,7 +81,7 @@ test(
   'scoped client sees snapshots and receipts, then releases a live stream on shutdown',
   { timeout: 5000 },
   async (t) => {
-    const { ep, station, client } = fixture(t)
+    const { ep, station, client } = await fixture(t)
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -121,7 +121,7 @@ test(
   'readiness waits during driver initialization without starting a second station',
   { timeout: 5000 },
   async (t) => {
-    const { ep, station, client } = fixture(t)
+    const { ep, station, client } = await fixture(t)
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -144,7 +144,7 @@ test(
   'scope shutdown releases a peer stalled before the first request',
   { timeout: 4000 },
   async (t) => {
-    const { ep, station } = fixture(t)
+    const { ep, station } = await fixture(t)
     const closed = Promise.withResolvers<void>()
     await Effect.runPromise(
       Effect.scoped(
