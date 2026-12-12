@@ -1,4 +1,7 @@
-import { createConnection, type Socket } from 'node:net'
+import { createConnection } from 'node:net'
+import { Effect, Stream } from 'effect'
+import { NodeStream } from '@effect/platform-node'
+import { attempt, failure, fault, type Fault } from './fault.ts'
 import type { Flight } from './domain.ts'
 import { tcpAddress } from './radio.ts'
 
@@ -63,69 +66,73 @@ export function readSbs(carry: string | null, chunk: Buffer) {
   return { carry, reports }
 }
 
-// This optional receive-only connection has its own lifetime. It never
-// opens a radio and never sends commands to the remote host.
-export function consumeSbs(
-  endpoint: string,
-  onReport: (r: Report) => void,
+// Each retry gets fresh framing state and a new socket owned by its scope.
+// Only the socket and parsed reports cross the Node boundary.
+const connection = Effect.fn('Sbs.connect')(function* (
+  address: ReturnType<typeof tcpAddress>,
+  onReport: (r: Report) => Effect.Effect<void>,
   onState: (state: FeedState) => void
-): () => void {
-  const address = tcpAddress(endpoint)
-  let stopped = false,
+) {
+  const socket = yield* Effect.acquireRelease(
+    attempt('feed', () =>
+      createConnection({ ...address, keepAlive: true, keepAliveInitialDelay: 30000 })
+    ),
+    (socket) =>
+      Effect.sync(() => {
+        socket.destroy()
+      })
+  )
+  socket.setTimeout(5000, () => socket.destroy())
+  socket.once('connect', () => {
+    socket.setTimeout(0)
+    onState('connected')
+  })
+  let carry: string | null = '',
+    bytes = 0,
+    rows = 0
+  let window = performance.now()
+  yield* NodeStream.fromReadable<Buffer, Fault>({
+    evaluate: () => socket,
+    onError: fault('feed'),
+    closeOnDone: false,
+    chunkSize: 1
+  }).pipe(
+    Stream.runForEach((chunk) =>
+      Effect.gen(function* () {
+        const now = performance.now()
+        if (now - window >= 1000) {
+          window = now
+          bytes = rows = 0
+        }
+        bytes += chunk.length
+        if (bytes > 1024 * 1024) return yield* failure('feed', 'SBS byte limit exceeded')
+        const next = readSbs(carry, chunk)
+        carry = next.carry
+        rows += next.reports.length
+        if (rows > 8192) return yield* failure('feed', 'SBS report limit exceeded')
+        for (const report of next.reports) yield* onReport(report)
+      })
+    )
+  )
+})
+
+export const consumeSbs = Effect.fn('Sbs.subscribe')(function* (
+  endpoint: string,
+  onReport: (r: Report) => Effect.Effect<void>,
+  onState: (state: FeedState) => void
+) {
+  const address = yield* attempt('feed', () => tcpAddress(endpoint))
+  let backoff = 500
+  const observe = (r: Report) => {
     backoff = 500
-  let current: Socket | undefined, timer: NodeJS.Timeout | undefined
-  function connect() {
-    if (stopped) return
+    return onReport(r)
+  }
+  const watch = Effect.gen(function* () {
     onState('connecting')
-    if (stopped) return
-    const socket = createConnection({ ...address, keepAlive: true, keepAliveInitialDelay: 30000 })
-    current = socket
-    let carry: string | null = ''
-    let window = performance.now(),
-      bytes = 0,
-      rows = 0
-    socket.setTimeout(5000, () => socket.destroy())
-    socket.once('connect', () => {
-      socket.setTimeout(0)
-      if (!stopped) onState('connected')
-    })
-    socket.on('data', (chunk: Buffer) => {
-      if (stopped || socket.destroyed) return
-      const now = performance.now()
-      if (now - window >= 1000) {
-        window = now
-        bytes = rows = 0
-      }
-      bytes += chunk.length
-      if (bytes > 1024 * 1024) {
-        socket.destroy()
-        return
-      }
-      const next = readSbs(carry, chunk)
-      carry = next.carry
-      rows += next.reports.length
-      if (rows > 8192) {
-        socket.destroy()
-        return
-      }
-      if (next.reports.length) backoff = 500
-      for (const report of next.reports) {
-        if (stopped) return
-        onReport(report)
-      }
-    })
-    socket.on('error', () => socket.destroy())
-    socket.once('close', () => {
-      if (stopped) return
-      timer = setTimeout(connect, backoff)
-      backoff = Math.min(30000, backoff * 2)
-      onState('offline')
-    })
-  }
-  connect()
-  return () => {
-    stopped = true
-    clearTimeout(timer)
-    current?.destroy()
-  }
-}
+    yield* connection(address, observe, onState).pipe(Effect.scoped, Effect.ignore)
+    onState('offline')
+    yield* Effect.sleep(backoff)
+    backoff = Math.min(30000, backoff * 2)
+  })
+  yield* watch.pipe(Effect.forever, Effect.forkScoped)
+})

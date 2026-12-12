@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { Effect, Scope, Exit } from 'effect'
 import { once } from 'node:events'
 import { createServer, type Socket } from 'node:net'
 import { test } from 'node:test'
@@ -53,10 +54,14 @@ test('SBS rejects malformed frames and never forwards unsafe names or invalid nu
   for (const endpoint of ['host', 'sbs:0', 'host:65536', 'http://host:5', 'a:b:3'])
     assert.throws(
       () =>
-        consumeSbs(
-          endpoint,
-          () => {},
-          () => {}
+        Effect.runSync(
+          Effect.scoped(
+            consumeSbs(
+              endpoint,
+              () => Effect.void,
+              () => {}
+            )
+          )
         ),
       /hostname/
     )
@@ -97,21 +102,27 @@ test(
     const states: FeedState[] = []
     const received: unknown[] = []
     const done = Promise.withResolvers<void>()
-    const stop = consumeSbs(
-      '127.0.0.1:' + address.port,
-      (r) => {
-        received.push(r)
-        stop()
-        done.resolve()
-      },
-      (s) => states.push(s)
+    const scope = Scope.makeUnsafe()
+    await Effect.runPromise(
+      Scope.provide(scope)(
+        consumeSbs(
+          '127.0.0.1:' + address.port,
+          (r) => {
+            received.push(r)
+            done.resolve()
+            return Effect.interrupt
+          },
+          (s) => states.push(s)
+        )
+      )
     )
     t.after(() => {
-      stop()
+      Effect.runSync(Scope.close(scope, Exit.void))
       for (const socket of peers) socket.destroy()
       server.close()
     })
     await done.promise
+    await Effect.runPromise(Scope.close(scope, Exit.void))
     await Promise.all([...peers].map((socket) => once(socket, 'close')))
     assert.deepEqual(received, [{ hex: 'ABC123', callsign: 'TEST123' }])
     assert.deepEqual(states, ['connecting', 'connected', 'offline', 'connecting', 'connected'])
