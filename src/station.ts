@@ -31,7 +31,7 @@ import { consumeSbs, type FeedState } from './feed.ts'
 import { Fault, attempt, failure, fault } from './fault.ts'
 import { initial, observe, presentSample } from './observations.ts'
 import { history, Store, storeLayer, openCapture, sigmfCenter, utc, type Capture } from './store.ts'
-import { Radio, radioLayer, sources, tcpAddress, type Link } from './radio.ts'
+import { Radio, radioLayer, availability, sources, tcpAddress, type Link } from './radio.ts'
 import { mergeFlights, updateTrack, type Sample } from './signal.ts'
 
 export type { Snapshot, StationEvent } from './contract.ts'
@@ -99,6 +99,7 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
     yield* publish({ type: 'error', message })
   })
   let devices = yield* radio.scan(exe).pipe(Effect.catch((e) => warn(e.message).pipe(Effect.as([]))))
+  let available = yield* availability(store.value.inputs)
   if (store.revision === 0 && devices.length === 1) {
     yield* store.commit('input.detected', {
       config: { ...store.value.config, source: 'rtl:' + devices[0]!.index }
@@ -110,7 +111,7 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
     return {
       ...store.value,
       ...received,
-      sources: sources(store.value.inputs, devices),
+      sources: sources(store.value.inputs, devices, available),
       revision: store.revision,
       running: !!active,
       device: active?.link.name ?? null,
@@ -283,6 +284,7 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
     })
     switch (cmd.op) {
       case 'sources':
+        available = yield* availability(store.value.inputs)
         if (!active?.link.config.source.startsWith('rtl:')) devices = yield* radio.scan(exe)
         return yield* commit({}, 'sources.scanned')
       case 'plan': {
@@ -336,8 +338,13 @@ export const makeStation = Effect.fn('Station.make')(function* ({ dir, exe }: Op
         )
           return yield* invalid('Stop this receiver before reconfiguring its input.')
         if (old.sbs !== next.sbs) yield* setFeed(next.sbs)
+        const previous = available
+        if (old.file !== next.file) available = yield* availability(next)
         return yield* commit({ inputs: next }).pipe(
-          Effect.tapError(() => (old.sbs !== next.sbs ? setFeed(old.sbs) : Effect.void))
+          Effect.tapError(() => {
+            available = previous
+            return old.sbs !== next.sbs ? setFeed(old.sbs) : Effect.void
+          })
         )
       }
       case 'center':

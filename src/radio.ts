@@ -1,9 +1,18 @@
-import { Context, Deferred, Effect, Layer, Schema as S, Stream, type Scope } from 'effect'
+import {
+  ByteSize,
+  Context,
+  Deferred,
+  Effect,
+  FileSystem,
+  Layer,
+  Schema as S,
+  Stream,
+  type Scope
+} from 'effect'
 import * as NodeStream from '@effect/platform-node/NodeStream'
 import { attempt, failure, fault, reason, type Fault } from './fault.ts'
 export { reason } from './fault.ts'
 import { spawn, execFile } from 'node:child_process'
-import { existsSync, createReadStream, statSync } from 'node:fs'
 import { isAbsolute, join, basename } from 'node:path'
 import { createConnection } from 'node:net'
 import { createInterface } from 'node:readline'
@@ -11,30 +20,46 @@ import type { Writable } from 'node:stream'
 import { type Config, type Inputs, type Source, Flight, Vessel, Sensor, rate } from './domain.ts'
 import { bench, type Sample } from './signal.ts'
 
-const first = (paths: (string | undefined)[]) =>
-  paths.find((p): p is string => !!p && isAbsolute(p) && existsSync(p))
+const first = Effect.fn('Radio.findFile')(function* (paths: (string | undefined)[]) {
+  const fs = yield* FileSystem.FileSystem
+  for (const path of paths) {
+    if (
+      path &&
+      isAbsolute(path) &&
+      (yield* fs.exists(path).pipe(Effect.catch(() => Effect.succeed(false))))
+    )
+      return path
+  }
+})
 const programs = join(process.env.LOCALAPPDATA ?? '', 'Programs')
 const tcpLabel = 'rtl_tcp · requested frequency unverified'
-export const libraries = () => ({
-  rtl: first([
-    process.env.BANDSHIFT_RTL_DLL,
-    join(programs, 'SDRPlusPlus', 'rtlsdr.dll'),
-    join(programs, 'ADSB1090', 'rtlsdr.dll'),
-    join(process.env.ProgramFiles ?? '', 'SDRPlusPlus', 'rtlsdr.dll'),
-    join(process.env.LOCALAPPDATA ?? '', 'Bandshift', 'drivers', 'rtlsdr.dll')
-  ]),
-  soapy: first([
-    process.env.BANDSHIFT_SOAPY_DLL,
-    join(process.env.ProgramFiles ?? '', 'PothosSDR', 'bin', 'SoapySDR.dll')
-  ])
+export const libraries = Effect.gen(function* () {
+  return {
+    rtl: yield* first([
+      process.env.BANDSHIFT_RTL_DLL,
+      join(programs, 'SDRPlusPlus', 'rtlsdr.dll'),
+      join(programs, 'ADSB1090', 'rtlsdr.dll'),
+      join(process.env.ProgramFiles ?? '', 'SDRPlusPlus', 'rtlsdr.dll'),
+      join(process.env.LOCALAPPDATA ?? '', 'Bandshift', 'drivers', 'rtlsdr.dll')
+    ]),
+    soapy: yield* first([
+      process.env.BANDSHIFT_SOAPY_DLL,
+      join(process.env.ProgramFiles ?? '', 'PothosSDR', 'bin', 'SoapySDR.dll')
+    ])
+  }
 })
 
+export const availability = Effect.fn('Radio.availability')(function* (input: Inputs) {
+  const drivers = yield* libraries
+  const file = yield* first([input.file])
+  return { rtl: !!drivers.rtl, soapy: !!drivers.soapy, file: !!file }
+})
 const device = S.Struct({ name: S.String, index: S.Int, serial: S.String })
 export type RtlDevice = typeof device.Type
-const decodeDevices = S.decodeUnknownSync(S.Array(device))
+const decodeDevice = S.decodeUnknownEffect(S.fromJsonString(device))
 export const enumerate = Effect.fn('Radio.enumerate')(function* (exe: string) {
-  const lib = libraries().rtl
-  if (!lib || !existsSync(exe)) return []
+  const lib = (yield* libraries).rtl
+  if (!lib || !(yield* first([exe]))) return []
   const text = yield* Effect.callback<string, Fault>((resume, signal) => {
     execFile(
       exe,
@@ -45,18 +70,16 @@ export const enumerate = Effect.fn('Radio.enumerate')(function* (exe: string) {
       }
     )
   })
-  return yield* attempt('driver', () =>
-    decodeDevices(
-      text
-        .split(/\r?\n/)
-        .filter(Boolean)
-        .map((line) => JSON.parse(line))
-    )
+  return yield* Effect.forEach(text.split(/\r?\n/).filter(Boolean), (line) => decodeDevice(line)).pipe(
+    Effect.mapError(fault('driver'))
   )
 })
-export function sources(input: Inputs, devices: readonly RtlDevice[]): Source[] {
+export function sources(
+  input: Inputs,
+  devices: readonly RtlDevice[],
+  available: Effect.Success<ReturnType<typeof availability>>
+): Source[] {
   const demo = { rate, hf: true, available: true, min: 100000, max: 4200000000 }
-  const file = existsSync(input.file)
   const rtl = devices.map((r) => ({
     ...demo,
     id: 'rtl:' + r.index,
@@ -74,7 +97,7 @@ export function sources(input: Inputs, devices: readonly RtlDevice[]): Source[] 
             ...demo,
             id: 'rtl:0',
             name: 'RTL-SDR',
-            model: libraries().rtl ? 'No device' : 'Driver missing',
+            model: available.rtl ? 'No device' : 'Driver missing',
             driver: 'RTL-SDR',
             type: 'USB',
             available: false
@@ -88,7 +111,7 @@ export function sources(input: Inputs, devices: readonly RtlDevice[]): Source[] 
       model: input.soapy || 'Default input',
       type: 'USB',
       driver: 'SoapySDR',
-      available: !!libraries().soapy
+      available: available.soapy
     },
     {
       ...demo,
@@ -109,7 +132,7 @@ export function sources(input: Inputs, devices: readonly RtlDevice[]): Source[] 
       model: basename(input.file) || 'Select a file',
       type: 'Replay',
       driver: 'UC8',
-      available: file,
+      available: available.file,
       min: Math.max(1, input.fileHz - 1100000),
       max: input.fileHz + 1100000
     },
@@ -123,20 +146,22 @@ export type Link = Readonly<{
   retune?: (hz: number) => Effect.Effect<void, Fault>
 }>
 type Deliver = (sample: Sample) => void
-function replaySize(file: string) {
-  const stat = statSync(file)
-  if (!stat.isFile() || stat.size % 2)
-    throw Error('Expected interleaved unsigned 8-bit complex I/Q at 2.4 MS/s.')
-  // The worker emits one spectrum frame per 50 ms of complex samples.
-  if (stat.size < (2 * rate) / 20)
-    throw Error(
+const replaySize = Effect.fn('Radio.measureFile')(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem
+  const stat = yield* fs.stat(file).pipe(Effect.mapError(fault('driver')))
+  const size = Number(ByteSize.toBigInt(stat.size))
+  if (stat.type !== 'File' || !Number.isSafeInteger(size) || size % 2)
+    return yield* failure('driver', 'Expected interleaved unsigned 8-bit complex I/Q at 2.4 MS/s.')
+  if (size < (2 * rate) / 20)
+    return yield* failure(
+      'driver',
       'Replay too short for a spectrum frame. Provide at least 240,000 bytes (50 ms at 2.4 MS/s).'
     )
-  return stat.size
-}
+  return size
+})
 
 // The callback waits for the pipe to flush this block, bounding queued I/Q.
-const write = (target: Writable, data: Buffer | string) =>
+const write = (target: Writable, data: Uint8Array | string) =>
   Effect.callback<void, Fault>((resume) => {
     try {
       target.write(data, (error) => resume(error ? Effect.fail(fault('driver')(error)) : Effect.void))
@@ -146,17 +171,12 @@ const write = (target: Writable, data: Buffer | string) =>
   })
 
 const fileFeed = Effect.fn('Radio.replay')(function* (file: string, size: number, dest: Writable) {
-  const fileStream = yield* attempt('driver', () =>
-    createReadStream(file, { highWaterMark: 96000, end: size - 1 })
-  )
+  const fs = yield* FileSystem.FileSystem
   let total = 0,
     bytes = 0,
     origin = performance.now()
-  yield* NodeStream.fromReadable<Buffer, Fault>({
-    evaluate: () => fileStream,
-    onError: fault('driver'),
-    chunkSize: 1
-  }).pipe(
+  yield* fs.stream(file, { chunkSize: 96000, bytesToRead: ByteSize.bytes(size) }).pipe(
+    Stream.mapError(fault('driver')),
     Stream.runForEach((data) =>
       Effect.gen(function* () {
         yield* write(dest, data)
@@ -274,7 +294,7 @@ type Driver = (
   iq: boolean,
   deliver: Deliver,
   failed: (message: string) => void
-) => Effect.Effect<Link, Fault, Scope.Scope>
+) => Effect.Effect<Link, Fault, Scope.Scope | FileSystem.FileSystem>
 
 export const connectRadio: Driver = Effect.fn('Radio.open')(
   function* (exe, c, input, device, iq, deliver, failed) {
@@ -285,12 +305,11 @@ export const connectRadio: Driver = Effect.fn('Radio.open')(
       return { name: 'Signal generator', config: c }
     }
     const driver = c.source.startsWith('rtl:') ? 'rtl' : c.source === 'soapy' ? 'soapy' : 'stdin'
-    const lib = driver === 'stdin' ? null : libraries()[driver]
+    const lib = driver === 'stdin' ? null : (yield* libraries)[driver]
     if (driver !== 'stdin' && !lib) return yield* failure('driver', 'No driver library found.')
     if (driver === 'rtl' && !device)
       return yield* failure('driver', 'Receiver missing. Rescan and select a receiver.')
-    const size =
-      c.source === 'file' ? yield* attempt('driver', () => replaySize(input.file)) : undefined
+    const size = c.source === 'file' ? yield* replaySize(input.file) : undefined
     const args = [
       '--source',
       driver,
@@ -445,7 +464,7 @@ export class Radio extends Context.Service<
   Radio,
   {
     readonly open: Driver
-    readonly scan: (exe: string) => Effect.Effect<readonly RtlDevice[], Fault>
+    readonly scan: (exe: string) => Effect.Effect<readonly RtlDevice[], Fault, FileSystem.FileSystem>
   }
 >()('bandshift/Radio') {}
 export const radioLayer = Layer.succeed(Radio, { open: connectRadio, scan: enumerate })

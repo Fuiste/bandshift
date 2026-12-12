@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { defaultConfig, defaults } from '../src/domain.ts'
 import { Effect, Exit, Scope } from 'effect'
+import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import { connectRadio as acquire, sources, tcpSettings } from '../src/radio.ts'
 
 // Tests act as the owner of a receiver scope, just like a tuning session.
@@ -15,7 +16,9 @@ async function connectRadio(...args: Parameters<typeof acquire>) {
   const scope = Scope.makeUnsafe()
   const close = () => Effect.runPromise(Scope.close(scope, Exit.void))
   try {
-    const link = await Effect.runPromise(acquire(...args).pipe(Scope.provide(scope)))
+    const link = await Effect.runPromise(
+      acquire(...args).pipe(Scope.provide(scope), Effect.provide(NodeFileSystem.layer))
+    )
     return { ...link, close }
   } catch (error) {
     await close()
@@ -107,7 +110,9 @@ test('stopping an in-flight replay does not signal completion or an error', nati
 })
 
 test('remote sources label the requested frequency as unverified', () => {
-  const tcp = sources(defaults.inputs, []).find((s) => s.id === 'tcp')
+  const tcp = sources(defaults.inputs, [], { file: false, rtl: false, soapy: false }).find(
+    (s) => s.id === 'tcp'
+  )
   assert.match(tcp!.driver, /requested frequency unverified/)
 })
 
