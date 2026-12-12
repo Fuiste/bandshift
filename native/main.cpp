@@ -1,4 +1,5 @@
 #include "worker.hpp"
+#include "rtl.hpp"
 #include <fcntl.h>
 #include <io.h>
 
@@ -29,6 +30,7 @@ int wmain(int argc, wchar_t** argv) {
     try {
         auto options = bandshift::parse(argc, argv);
         if (options.source == "stdin") bandshift::replay(options);
+        else if (options.source == "rtl") bandshift::capture<bandshift::Rtl>(options);
         else throw std::runtime_error("unsupported source");
         return 0;
     } catch (const std::exception& e) {
