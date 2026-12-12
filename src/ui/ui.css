@@ -27,3 +27,9 @@ dialog .item span { min-width:0 }
 .hunter .list .item { grid-template-columns:26px 1fr 20% 22% }
 .hunter .bar button { font-size:clamp(10px,.8vw,14px) }
 @media (max-width:1130px) { .hunter .bar .stamp { display:none } }
+.info .meta b { overflow-wrap:anywhere }
+.info .outlined { width:100%; white-space:normal }
+.vessels { list-style:none; padding:0; margin:14px 0; max-height:32vh; overflow:auto }
+.vessels li { border-top:1px solid var(--line); padding:10px 0; color:var(--dim); font:13px var(--mono); line-height:1.5 }
+.vessels li strong, .vessels li small { display:block }
+.vessels li strong { font: bold 19px var(--body); color:var(--paper) }
