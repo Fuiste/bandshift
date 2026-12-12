@@ -2,13 +2,18 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer'
-import { ByteSize, Context, Effect, Layer, Queue, Ref, Schedule, Stream } from 'effect'
-import {
-  HttpIncomingMessage,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse as Response
-} from 'effect/http'
+import * as ByteSize from 'effect/ByteSize'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Queue from 'effect/Queue'
+import * as Ref from 'effect/Ref'
+import * as Schedule from 'effect/Schedule'
+import * as Stream from 'effect/Stream'
+import * as HttpIncomingMessage from 'effect/http/HttpIncomingMessage'
+import * as HttpRouter from 'effect/http/HttpRouter'
+import * as HttpServerRequest from 'effect/http/HttpServerRequest'
+import * as Response from 'effect/http/HttpServerResponse'
 import { apiVersion, endpoint, pack, profilePlatform, type Endpoint } from './protocol.ts'
 import { Station, stationLayer } from './station.ts'
 

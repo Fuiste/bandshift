@@ -3,7 +3,12 @@ import { homedir } from 'node:os'
 import * as nodePath from 'node:path'
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
 import * as NodePath from '@effect/platform-node/NodePath'
-import { Data, Effect, FileSystem, Layer, Path, Schedule } from 'effect'
+import * as Data from 'effect/Data'
+import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
+import * as Layer from 'effect/Layer'
+import * as Path from 'effect/Path'
+import * as Schedule from 'effect/Schedule'
 import { decodeControl, type StationEvent } from './contract.ts'
 
 export const apiVersion = 1
