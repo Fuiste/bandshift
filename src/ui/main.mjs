@@ -4,11 +4,12 @@ import { frameCanvas, spectrum, tuneAt } from './spectrum.mjs'
 import { header, footer, receiver, meter, btn, esc } from './receiver.mjs'
 import { activeFlight, airspace, flightHistory, hunter, mapChart, detections, closest, burstChart } from './analysis.mjs'
 import { projects, laboratory, logbook } from './lab.mjs'
+import { fieldDesk } from './field.mjs'
 import { popup } from './dialogs.mjs'
 
 const find = q => document.querySelector(q)
 const app = find('#console'), dialog = find('dialog'), notice = find('#notice')
-const station = window.bandshift
+const station = window.bandshift, desk = fieldDesk()
 const audio = monitor(message=>notify(message)), scope = spectrum(), tracks = flightHistory()
 let state, view = initialView, modal, busy = false, toast, dial, debounce, resizing, lastPage
 let baseTune, pendingHz, refreshId, prevFocus
@@ -36,6 +37,7 @@ function failure(error) {
   else app.innerHTML = `<main class="idle"><section><small>Station offline</small><h1>Bandshift</h1><p>${esc(message)}</p>${btn('retry','','Reconnect','','primary')}</section></main>`
 }
 function clock() {
+  if (find('#field') && !document.hidden) desk.draw(find('#field'),find('#feedback'),Date.now())
   const time = find('time')
   if (time) time.textContent = new Date().toISOString().slice(11,19)
   const elapsed = find('#elapsed')
@@ -73,7 +75,7 @@ function render() {
     ()=>receiver(state,view,audio),
     ()=>airspace(state,view,tracks,now),
     ()=>hunter(state,view,now),
-    ()=>laboratory(state,view,now),
+    ()=>laboratory(state,view,now,desk),
     ()=>logbook(state,view),
   ][view.page]()
   app.innerHTML = header(view)+body+footer(state)
@@ -97,11 +99,12 @@ function acceptSnapshot(next,force=false) {
     view = {...view, frozen:false}
   }
   state = next
+  desk.configure(next)
   if (next.config.job==='adsb') tracks.update(next.flights,Date.now())
   if (!old) view = {...view,page:pageFor(next.config.job)}
   if (!force && (modal || document.activeElement?.matches('input:active'))) return
   const changed = !old || old.revision!==next.revision || old.error!==next.error || old.running!==next.running
-  const liveWorkspace = (view.page===1 && next.config.job==='adsb') || (view.page===2 && next.config.job==='hunt') || (view.page===3 && view.experiment===0 && next.running)
+  const liveWorkspace = (view.page===1 && next.config.job==='adsb') || (view.page===2 && next.config.job==='hunt') || (view.page===3 && [0,3].includes(view.experiment) && next.running)
   if (force || changed || liveWorkspace) render()
   else if (find('#drops')) find('#drops').textContent=state.drops+' dropped'
 }
@@ -109,6 +112,7 @@ function event(message) {
   if (message.type==='status') { acceptSnapshot(message.state); return }
   if (message.type==='error') { notify(message.message); return }
   if (!state?.running || state.config.job!=='listen') return
+  desk.accept(message,Date.now())
   if (message.type==='audio') audio.push(message.pcm)
   if (message.type==='spectrum') {
     scope.push(message,view,performance.now())
@@ -176,9 +180,16 @@ async function action(a,v) {
     case 'adsb': return tune(task(a))
     case 'hunt': return tune({...task(a),bw:800000,...v})
     case 'openBurst': return tune(listening(+v,'NFM'))
+    case 'plates': view={...view,instrument:false}; break
+    case 'instrument': view={...view,instrument:true}; break
+    case 'experiment': view={...update(view,a,v),instrument:false}; break
+    case 'saveLab': return desk.export()
+    case 'reference': desk.reference(); notify('Reference saved. Averaging new samples.'); break
+    case 'resetLab': desk.reset(); break
     case 'openLab': {
       const p=projects[view.experiment]
-      return tune(listening(p.hz,p.mode),p.id===0?3:0)
+      view={...view,instrument:true}
+      return tune(listening(p.hz,p.mode),p.id===5?0:3)
     }
     case 'pin': return pin()
     case 'reveal': return station.request({op:'reveal',id:v})
@@ -282,13 +293,14 @@ app.addEventListener('input',e=>{
   const el=e.target
   if (el.type!=='range') return
   if (el.dataset.field==='volume') audio.setVolume(+el.value)
+  if (['phase','slant'].includes(el.dataset.field)) desk.adjust(el.dataset.field,+el.value)
   el.style.setProperty('--level',100*(+el.value-+el.min)/(+(el.max||100)-+el.min)+'%')
   const label=el.nextElementSibling
   if(label?.tagName==='OUTPUT') label.textContent=el.value+' '+label.textContent.split(' ').at(-1)
 })
 app.addEventListener('change',e=>{
   const el=e.target, f=el.dataset.field
-  if(f) dispatch(f==='seek'?'rewind':f,f==='seek'?-el.value:el.value)
+  if(f && !['phase','slant'].includes(f)) dispatch(f==='seek'?'rewind':f,f==='seek'?-el.value:el.value)
 })
 app.addEventListener('wheel',e=>{
   if(e.target.closest('.dial')||e.target.id==='spectrum') {
@@ -346,3 +358,4 @@ window.addEventListener('pagehide',()=>{
   audio.close()
 },{once:true})
 dispatch('retry')
+

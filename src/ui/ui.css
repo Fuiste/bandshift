@@ -36,3 +36,13 @@ dialog .item span { min-width:0 }
 .chooser { display:flex; align-items:center; gap:9px }
 .chooser label { flex:1; min-width:0 }
 .chooser button { margin-top:6px }
+.instrument { grid-template-rows:clamp(55px,7.6vh,80px) minmax(0,1fr) 70px }
+.field-chart,.fax-chart { position:relative; background:#10171e }
+.fax-chart { container-type:inline-size; overflow:auto; background:repeating-linear-gradient(0deg,#10171e 0 38px, #29343d 38px 39px) }
+.fax-frame { height:calc(var(--lines,0) * .1cqw); overflow:hidden; position:relative }
+.fax-frame canvas { position:absolute; height:auto }
+.field-controls { display:flex; gap:2vw; padding:0 var(--pad); align-items:center; background:var(--slate); border-top:1px solid var(--line) }
+.field-controls .range { flex:1; grid-template-columns:auto 1fr auto }
+.field-controls .range+.range { margin:0 }
+.field-controls small:last-child { margin-left:auto }
+.info .fine+.primary { margin-top:2vh }

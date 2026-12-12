@@ -3,10 +3,10 @@ import { btn, meta, esc } from './receiver.mjs'
 import { activeEntry } from './analysis.mjs'
 
 export const projects = [
-  ['Ship traffic','AIS',161975000,'NFM','Plot vessel reports on the sound.','Start with the two marine AIS channels, 161.975 and 162.025 MHz. The station listens on both channels. Watch for MMSI, position and course reports from nearby vessels.','VHF vertical','Vessel tracks'],
+  ['Ship traffic','AIS',161975000,'NFM','Read vessel reports on the sound.','Start with the two marine AIS channels, 161.975 and 162.025 MHz. The station listens on both channels. Watch for MMSI, position and course reports from nearby vessels.','VHF vertical','Vessel reports'],
   ['Weather fax','WEFAX',8680100,'USB','Pull a weather chart out of shortwave noise.','For the 8682 kHz broadcast, set USB 1.9 kHz below center. Align the slant from the sync pulses and save a strip of the chart.','HF wire','Chart image'],
-  ['Satellite pass','ORBIT',145800000,'NFM','Follow the frequency drift across a pass.','Choose an active amateur downlink and verify the next pass. Compare its predicted Doppler shift with the signal trace.','VHF antenna','Doppler plot'],
-  ['Weather sensors','ISM',433920000,'NFM','Find the heartbeat of your weather station.','Watch the burst interval from your own sensor. Match the format, then chart decoded temperature or humidity.','UHF whip','Sensor history'],
+  ['Satellite pass','ORBIT',145800000,'NFM','Follow the frequency drift across a pass.','Choose an active amateur downlink and verify the next pass. Compare its predicted Doppler shift with the signal trace.','VHF antenna','Peak offset trace'],
+  ['Weather sensors','ISM',433920000,'NFM','Find the heartbeat of your weather station.','Watch the burst interval from your own sensor. Check decoded temperature and humidity against the readings on its display.','UHF whip','Sensor readings'],
   ['Hydrogen line','H I',1420405752,'USB','Trace galactic hydrogen at 21 cm.','Use a dish or horn, filter and low-noise amplifier. Integrate spectra on and off the galactic plane, then compare the profiles.','L-band front end','Averaged spectrum'],
   ['Shortwave log','DX',9580000,'AM','Build a listening log across the 31 m band.','Tune across 9.4–9.9 MHz after sunset. Record a station ID and compare the same channel on a different night.','HF wire','Audio & notes']
 ].map(([name,code,hz,mode,goal,steps,antenna,result],id)=>({name,code,hz,mode,goal,steps,antenna,result,id}))
@@ -21,17 +21,37 @@ function vesselList(vessels,now) {
   return `<h2>${icon('radio')} Vessels <em>${pad(vessels.length)}</em></h2>
     ${items?'<ul class="vessels">'+items+'</ul>':'<p class="fine">Waiting for valid AIS reports on both marine channels.</p>'}`
 }
-export function laboratory(s,v,now) {
+function sensorList(sensors,now) {
+  const items=sensors.map(v=>`<li><strong>${esc(v.id)} · ${display(v.celsius)} °C</strong>
+    <small>${esc(v.protocol)} · ${Math.max(0,Math.round((now-v.seen)/1000))}s</small>
+    <div>${v.humidity!=null?display(v.humidity)+'% RH':'No humidity reading'}</div></li>`).join('')
+  return `<h2>${icon('radio')} Sensors <em>${pad(sensors.length)}</em></h2>
+    ${items?'<ul class="vessels">'+items+'</ul>':'<p class="fine">Waiting for a supported sensor report on 433.92 MHz.</p>'}`
+}
+const notes=[
+  '',
+  'A 1,500 Hz audio tone is black and 2,300 Hz is white. Adjust phase to align the page edge, then slant to straighten vertical lines. Export keeps up to 20 minutes.',
+  'The trace follows the strongest bin within 15 kHz of the receiver, at least 8 dB above the local median. A drift alone cannot identify a satellite.',
+  '',
+  'Collect an off-source average and set it as the reference. Point at the target without changing the gain. The plot shows the power ratio in dB. A spectral peak alone cannot confirm hydrogen.',
+  ''
+]
+export function laboratory(s,v,now,desk) {
   const p=projects[v.experiment]
-  const decoding=s.running && p.id===0 && ais(s.config)
-  const tools=decoding?vesselList(s.vessels??[],now):''
-  const action=decoding ? btn('page',0,icon('scope')+' View receiver','','primary') : btn('openLab','',icon('scope',19)+(p.id===0?' Monitor AIS':' Try frequency'),'','primary')
-  return `<main class="split lab"><article class="workspace"><div class="bar"><h2>${icon('lab',20)} Radio lab</h2><small>06 field experiments</small></div>
-    <div class="deck">${projects.map(q=>btn('experiment',q.id,`<small>Fig. ${pad(q.id+1)} <b>${q.code}</b></small>${plate(q.id)}<h3>${q.name}</h3><p>${q.goal}</p>`,q.name,'tile '+(p.id===q.id?'chosen':''))).join('')}</div>
-    </article><aside class="info"><div class="paper ident"><small>Experiment &nbsp;/&nbsp; ${pad(p.id+1)}</small><h1>${p.code}</h1><span>${p.name}</span></div>
+  const matched=s.running && (p.id===0?ais(s.config):s.config.hz===p.hz&&s.config.mode===p.mode)
+  const instrument=matched && desk.active && v.instrument
+  const tools=matched && p.id===0?vesselList(s.vessels??[],now):matched && p.id===3?sensorList(s.sensors??[],now):''
+  const action=matched ? btn('page',0,icon('scope')+' View receiver','','primary')
+    : btn('openLab','',icon('scope',19)+[' Monitor AIS',' Receive fax',' Trace carrier',' Monitor sensors',' Integrate spectrum',' Try frequency'][p.id],'','primary')
+  const deck=`<article class="workspace"><div class="bar"><h2>${icon('lab',20)} Radio lab</h2><small>06 field experiments</small></div>
+    <div class="deck">${projects.map(q=>btn('experiment',q.id,`<small>Fig. ${pad(q.id+1)} <b>${q.code}</b></small>${plate(q.id)}<h3>${q.name}</h3><p>${q.goal}</p>`,q.name,'tile '+(p.id===q.id?'chosen':''))).join('')}</div></article>`
+  return `<main class="split lab">${instrument?desk.panel():deck}
+    <aside class="info"><div class="paper ident"><small>Experiment &nbsp;/&nbsp; ${pad(p.id+1)}</small><h1>${p.code}</h1><span>${p.name}</span></div>
     <section>${tools}<h2>Field notes</h2><p>${p.steps}</p>
     ${meta('Starting point',mhz(p.hz)+' MHz')}${meta('Antenna',p.antenna)}${meta('Result',p.result)}
-    ${action}${p.id===0?'':'<p class="fine">Listening preset only. No automatic decoding for this experiment.</p>'}
+    ${instrument?'<p class="fine">'+notes[p.id]+'</p>':''}
+    ${matched&&desk.active&&!instrument?btn('instrument','',icon('scope')+' Open instrument','','outlined'):''}
+    ${action}
   </section></aside></main>`
 }
 export function logbook(s,v) {
@@ -47,3 +67,4 @@ export function logbook(s,v) {
     <section class="entries"><div class="columns"><span>Time</span><span>Name</span><span>Type</span><span>MHz</span><span>Details</span></div>${rows}</section></article>
     <aside class="info">${details}</aside></main>`
 }
+
