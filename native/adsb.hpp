@@ -187,4 +187,85 @@ public:
     }
 };
 
+constexpr int frameSamples = 288; // 8 us preamble + 112 us payload at 2.4 MS/s
+
+inline bool preamble(const float* m) {
+    // Four 0.5 us pulses at 0, 1, 3.5 and 4.5 us. Each peak can straddle
+    // two samples. Compare them with the gaps inside this same preamble.
+    const float a = (std::max)(m[0], m[1]), b = (std::max)(m[2], m[3]);
+    const float c = (std::max)(m[8], m[9]), d = (std::max)(m[10], m[11]);
+    const float quiet = (m[4]+m[5]+m[6]+m[7]+m[13]+m[14]+m[15]+m[16]+m[17]) / 9;
+    const float peak = (a + b + c + d) * 0.25f;
+    if (peak <= 2 * quiet) return false;
+    const float floor = (std::max)(quiet, peak * 0.3f);
+    return a > floor && b > floor && c > floor && d > floor &&
+           (std::min)(m[1], m[2]) + (std::min)(m[9], m[10]) < 1.5f * peak;
+}
+
+// Express time in twelfths of a microsecond. Each sample spans five ticks
+// and a bit spans twelve. Integrate the leading six ticks minus the trailing
+// six. The coefficients are signed overlaps with consecutive sample bins.
+inline bool one(const float* magnitude, int tick) {
+    const int i = tick / 5;
+    const auto* m = magnitude + i;
+    // At a late phase only a fraction of the last sample would be outside
+    // the window. Hold its edge value so exactly 288 samples suffice.
+    const float last = m[(std::min)(2, frameSamples - 1 - i)];
+    switch (tick % 5) {
+        case 0: return 5*m[0] > 3*m[1] + 2*last;
+        case 1: return 4*m[0] > m[1] + 3*last;
+        case 2: return 3*m[0] + m[1] > 4*last;
+        case 3: return 2*m[0] + 3*m[1] > 5*last;
+        default: return m[0] + 5*m[1] > 5*last + m[(std::min)(3, frameSamples - 1 - i)];
+    }
+}
+
+inline std::optional<Frame> demodulate(const float* m) {
+    if (!preamble(m)) return {};
+    for (int phase : {0, -1, 1, -2, 2}) {
+        const auto bit = [=](int n) { return one(m, 96 + phase + 12 * n); };
+        if (!bit(0) || bit(1) || bit(2) || bit(3) || !bit(4)) continue; // DF17
+        Frame frame{};
+        frame[0] = 17 << 3;
+        for (int n = 5; n < 112; ++n)
+            if (bit(n)) frame[n / 8] |= 1 << (7 - n % 8);
+        if (valid(frame)) return frame;
+    }
+    return {};
+}
+
 } // namespace bandshift::adsb
+
+namespace bandshift {
+
+// Own one decoder per uninterrupted, centered 1090 MHz UC8 stream. The
+// mirrored ring keeps the current window contiguous across arbitrary reads.
+class AdsbDecoder {
+    std::array<float, 2 * adsb::frameSamples> envelope{};
+    std::uint64_t samples = 0;
+    std::uint64_t next = adsb::frameSamples;
+    adsb::Positions positions;
+    int pending = -1;
+
+public:
+    template<class Emit>
+    void push(const std::uint8_t* bytes, std::size_t count, Emit&& emit) {
+        while (count) {
+            if (pending < 0) {
+                pending = *bytes++;
+                if (!--count) break;
+            }
+            const float i = pending - 127.5f, q = *bytes++ - 127.5f;
+            pending = -1;
+            --count;
+            const auto index = samples % adsb::frameSamples;
+            envelope[index] = envelope[index + adsb::frameSamples] = std::sqrt(i*i + q*q);
+            if (++samples < next) continue;
+            if (auto frame = adsb::demodulate(envelope.data() + index + 1)) {
+                next = samples + 8; // avoid duplicates on adjacent phase candidates
+                emit(adsb::json(positions.observe(*frame, samples)));
+            }
+        }
+    }
+};
+} // namespace bandshift
