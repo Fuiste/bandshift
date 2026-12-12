@@ -398,7 +398,11 @@ export function reduce(model: Model, msg: Message, now: number): Transition {
       const next = { ...m, dialog: undefined, view: update(view, msg) }
       if (view.page === 1 && !dialog) {
         if (msg.type === 'flight') return [next, { kind: 'analysis' }]
-        if (msg.type === 'mapZoom' || (msg.type === 'toggle' && msg.value === 'rings'))
+        if (
+          msg.type === 'mapZoom' ||
+          msg.type === 'mapRange' ||
+          (msg.type === 'toggle' && msg.value === 'rings')
+        )
           return [next, { kind: 'map' }]
       }
       return [next, render]

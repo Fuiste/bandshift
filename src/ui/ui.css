@@ -147,13 +147,55 @@ dialog .item span {
   contain: strict;
   overflow: clip;
 }
-.map .terrain {
+.map .terrain,
+.map .detail,
+.map .atlas {
   position: absolute;
   left: 0;
   top: 0;
   transform-origin: 0 0;
   will-change: transform;
   pointer-events: none;
+}
+.map .terrain {
+  mask-image:
+    linear-gradient(to right, transparent, black 5%, black 95%, transparent),
+    linear-gradient(to bottom, transparent, black 4%, black 96%, transparent);
+  mask-composite: intersect;
+}
+.map .rangeFit {
+  position: absolute;
+  bottom: var(--in);
+  right: var(--in);
+  border: 1px solid #687c89;
+  background: #141d25;
+  z-index: 3;
+  font: bold 13px var(--mono);
+  letter-spacing: 0.06em;
+  padding: 8px 11px;
+  gap: 8px;
+}
+.map .rangeFit.on {
+  color: var(--ink);
+  background: var(--o);
+  border-color: var(--o);
+}
+.map .region {
+  z-index: 3;
+}
+.map.regional .localName,
+.map:not(.regional) .localName + .wideName {
+  display: none;
+}
+.map.regional .contact:not(.tracked, :hover, :focus-visible) span {
+  display: none;
+}
+.map.regional .contact:not(.tracked) svg {
+  width: 18px;
+  height: 18px;
+}
+.map.regional .contact:is(:hover, :focus-visible) {
+  z-index: 3;
 }
 .map .contact {
   top: 0;

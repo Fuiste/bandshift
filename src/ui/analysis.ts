@@ -1,7 +1,19 @@
 import type { State, Flight } from '../domain.ts'
 import type { Snapshot } from '../contract.ts'
 import type { View } from './model.ts'
-import { activeFlight, detections, jobs, mhz, fmt, clamp, comma, display, pad } from './model.ts'
+import {
+  regionalZoom,
+  rangeTitle,
+  activeFlight,
+  detections,
+  jobs,
+  mhz,
+  fmt,
+  clamp,
+  comma,
+  display,
+  pad
+} from './model.ts'
 import { btn, dot, esc, meta, range, unit } from './receiver.ts'
 import { frameCanvas, line, orange, ivory, steel } from './spectrum.ts'
 
@@ -138,9 +150,8 @@ export function airspace(s: Snapshot, v: View, tracks: Tracks, now: number, traf
   const f = activeFlight(s, v),
     active = s.running && s.config.job === 'adsb'
   const { lat, lon } = s.center
-  const region = soundArea(lat, lon)
-    ? 'Puget Sound &nbsp;/&nbsp; WA <small>USGS · illustrative relief</small>'
-    : 'Local range plot'
+  const local = soundArea(lat, lon)
+  const fit = v.mapZoom === regionalZoom
   const intro = s.inputs.sbs
     ? empty(
         s.feed === 'connected' ? 'Listening' : (s.feed ?? 'offline'),
@@ -159,13 +170,14 @@ export function airspace(s: Snapshot, v: View, tracks: Tracks, now: number, traf
   const items = traffic.map((a) => flightRow(a, a === f)).join('')
   return `<main class="split flight"><article class="workspace">
     <div class="bar"><h2>${icon('plane', 20)}Airspace</h2>${stamp(s, 'adsb')}<div class="spacer"></div>${s.inputs.sbs && s.config.source !== 'demo' ? btn('dialog', 'inputs', icon('config', 16), 'Configure independent SBS feed', 'outlined') : '<small class="optional">1090 MHz</small>'}${control(s, 'adsb')}</div>
-    <div class="map"><img class="terrain" src="./puget.webp" width="1000" height="1400" draggable="false" alt=""><canvas id="sound"></canvas>${traffic
+    <div class="map"><img class="terrain" decoding="async" src="./puget.webp" width="1000" height="1400" draggable="false" alt=""><canvas id="sound"></canvas>${traffic
       .filter(located)
       .map((a) => contact(a, a === f))
       .join('')}
-      <div class="maptools">${btn('mapZoom', 2, icon('plus'), 'Zoom in', '', v.mapZoom >= 4)}${btn('mapZoom', 0.5, icon('minus'), 'Zoom out', '', v.mapZoom <= 0.125)}${btn('toggle', 'rings', icon('hunt'), 'Range rings', v.rings ? 'on' : '')}${btn('dialog', 'center', icon('config'), 'Set map center')}</div>
+      <div class="maptools">${btn('mapZoom', 2, icon('plus'), 'Zoom in', '', v.mapZoom >= 4)}${btn('mapZoom', 0.5, icon('minus'), 'Zoom out', '', v.mapZoom <= regionalZoom)}${btn('toggle', 'rings', icon('hunt'), 'Range rings', v.rings ? 'on' : '')}${btn('dialog', 'center', icon('config'), 'Set map center')}</div>
+      <button type="button" data-a="mapRange" class="rangeFit ${fit ? 'on' : ''}" title="${rangeTitle(v.mapZoom)}" aria-pressed="${fit}">${icon('hunt', 16)} 200 NM</button>
       <div class="bearing">N<i></i></div>
-      <button type="button" data-a="dialog" data-v="center" class="region" title="Set map center">${region}<small>${lat.toFixed(3)}, ${lon.toFixed(3)}</small></button>
+      <button type="button" data-a="dialog" data-v="center" class="region" title="Set map center">${local ? '<span class="localName">Puget Sound / WA</span>' : ''}<span class="wideName">Offline chart</span><small>${lat.toFixed(3)}, ${lon.toFixed(3)}</small></button>
     </div></article><aside class="inspector">
     ${f ? flightFacts(f, tracks.get(f.hex), now) : intro}
     <div class="section"><h2>${icon('plane', 17)}Aircraft <em>${s.flights.length}</em></h2><small>ft &nbsp; / &nbsp; kt</small></div>

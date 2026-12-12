@@ -6,6 +6,7 @@ import * as Queue from 'effect/Queue'
 import type { Bridge, DesktopEvent } from '../bridge.ts'
 import type { Message } from './messages.ts'
 import { initial, reduce, type Local, type Model } from './program.ts'
+import { makeChartLoader, type ChartLoader } from './chart.ts'
 import { request } from './requests.ts'
 
 export type Sample = Extract<DesktopEvent, { type: 'audio' | 'spectrum' }>
@@ -22,7 +23,12 @@ type Surface = {
   tick: () => void
   close: () => void
 }
-export type Mount = (read: () => Model, dispatch: Dispatch, timers: Timers) => Surface
+export type Mount = (
+  read: () => Model,
+  dispatch: Dispatch,
+  timers: Timers,
+  loadChart: ChartLoader
+) => Surface
 
 // Each timer owns one scoped fiber. A newer call interrupts the old sleep.
 const timer = Effect.fn('Renderer.timer')(function* (ms: number) {
@@ -48,8 +54,9 @@ export const runConsole = (bridge: Bridge, mount: Mount) =>
         notice: yield* timer(2300),
         resize: yield* timer(80)
       }
+      const loadChart = yield* makeChartLoader()
       const surface = yield* Effect.acquireRelease(
-        Effect.sync(() => mount(() => model, dispatch, timers)),
+        Effect.sync(() => mount(() => model, dispatch, timers, loadChart)),
         (ui) => Effect.sync(ui.close)
       )
       // PCM and FFT frames feed bounded buffers directly. Only controls and station

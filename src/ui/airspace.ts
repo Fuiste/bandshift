@@ -2,6 +2,11 @@ import type { State } from '../domain.ts'
 import type { View } from './model.ts'
 import type { Tracks } from './analysis.ts'
 import { cities } from './cities.mjs'
+import { places } from './places.mjs'
+import { background } from './background.ts'
+import { sameCenter } from './cartography.ts'
+import type { ChartLoader } from './chart.ts'
+import { coordinates, project } from './projection.ts'
 import { orange } from './spectrum.ts'
 
 type Center = State['center']
@@ -11,28 +16,7 @@ type Traffic = ReturnType<typeof trafficLayer>
 type Labels = ReturnType<typeof measureCities>
 type Canvas = CanvasRenderingContext2D
 
-// Project once into local nautical miles. Pan, scale and viewport placement
-// apply the same affine transform to the chart, aircraft and five-minute trails.
-export function coordinates(center: Center) {
-  const east = 60 * Math.max(0.01, Math.cos((center.lat * Math.PI) / 180))
-  const offset = (lat: number, lon: number): [number, number] => [
-    (((lon - center.lon + 540) % 360) - 180) * east,
-    (center.lat - lat) * 60
-  ]
-  return { east, offset }
-}
-export function project(center: Center, zoom: number, w: number, h: number) {
-  const { east, offset } = coordinates(center)
-  const nm = (w * zoom) / (1.48 * 0.674 * 60)
-  return {
-    nm,
-    chartWidth: 1.48 * nm * east,
-    point: (lat: number, lon: number): [number, number] => {
-      const [x, y] = offset(lat, lon)
-      return [w / 2 + x * nm, h / 2 + y * nm]
-    }
-  }
-}
+export { coordinates, project } from './projection.ts'
 
 // Interpolate in octaves. A retarget uses the last displayed scale, so quick
 // reversals never wait behind a queue of unfinished animations.
@@ -61,37 +45,85 @@ const place = (city: string, lon: number, lat: number, rank = 0) => ({
     'px "Segoe UI", Arial, sans-serif',
   spacing: (rank ? 2.3 : 1.6) + 'px'
 })
-const places = cities.map((city) => place(...city))
+
 function label(c: Canvas, p: ReturnType<typeof place>) {
   c.font = p.font
   c.letterSpacing = p.spacing
 }
-function measureCities(c: Canvas) {
-  return places.map((p) => {
-    label(c, p)
-    return { ...p, width: c.measureText(p.name).width }
-  })
+function measureCities(c: Canvas, center: Center) {
+  const { offset } = coordinates(center)
+  const nearby = places.filter(
+    ([name, lon, lat]) =>
+      Math.abs(lat - center.lat) < 25 &&
+      !cities.some(
+        ([other, x, y]) => name === other && Math.abs(x - lon) < 0.15 && Math.abs(y - lat) < 0.15
+      )
+  )
+  c.save()
+  const labels = [...cities, ...nearby]
+    .flatMap(([name, lon, lat, rank]) => {
+      const [x, y] = offset(lat, lon)
+      if (Math.abs(x) > 1400 || Math.abs(y) > 1400) return []
+      const p = place(name, lon, lat, rank)
+      label(c, p)
+      return [{ ...p, x, y, width: c.measureText(p.name).width }]
+    })
+    .sort((a, b) => b.rank - a.rank)
+  c.restore()
+  return { center, labels }
 }
-function drawCities(c: Canvas, labels: Labels, point: Projection['point'], w: number, h: number) {
-  const used: [number, number, number][] = []
+// Reserve the controls, range labels and live targets before placing cities.
+// Boxes use a center and half-extents in CSS pixels at the current zoom.
+type Box = [x: number, y: number, rx: number, ry: number]
+function drawCities(
+  c: Canvas,
+  { labels }: Labels,
+  nm: number,
+  w: number,
+  h: number,
+  used: Box[],
+  contacts: Traffic['contacts'],
+  selected: string | undefined,
+  regional: boolean
+) {
+  for (const p of contacts) {
+    const x = w / 2 + p.x * nm,
+      y = h / 2 + p.y * nm
+    if (x < 0 || x > w || y < 0 || y > h) continue
+    const tracked = p.hex === selected
+    const size = tracked ? 20 : regional ? 9 : 14
+    used.push([x, y, size, size])
+    if (tracked || !regional) used.push([x + (x > w - 110 ? -55 : 55), y - 5, 40, tracked ? 20 : 12])
+  }
   c.save()
   c.textBaseline = 'middle'
   c.textAlign = 'left'
   c.lineJoin = 'round'
   for (const p of labels) {
-    const [x, y] = point(p.lat, p.lon)
-    if (x < -p.width || x > w + p.width || y < -20 || y > h + 20) continue
-    if (
-      used.some(([cx, cy, cw]) => Math.abs(x - cx) < (p.width + cw) / 2 + 10 && Math.abs(y - cy) < 26)
-    )
-      continue
-    used.push([x, y, p.width])
-    label(c, p)
+    const x = w / 2 + p.x * nm,
+      y = h / 2 + p.y * nm
+    if (x < p.width / 2 || x > w - p.width / 2 || y < 20 || y > h - 10) continue
+    const rx = p.width / 2 + 5
+    const vacant = (top: number) =>
+      top >= 9 &&
+      top <= h - 9 &&
+      !used.some(([cx, cy, cw, ch]) => Math.abs(x - cx) < rx + cw && Math.abs(top - cy) < 10 + ch)
+    const offsets = p.rank === 2 ? [-16, 16, -33, 33, -49, 49] : p.rank ? [-14, 14] : [0]
+    const dy = offsets.find((delta) => vacant(y + delta))
+    if (dy === undefined) continue
     const left = x - p.width / 2,
-      top = y - (p.rank ? 13 : 0)
+      top = y + dy
+    used.push([x, top, rx, 10])
+    label(c, p)
     if (p.rank) {
       c.strokeStyle = '#b8c5c790'
       c.lineWidth = 1
+      if (Math.abs(dy) > 20) {
+        c.beginPath()
+        c.moveTo(x, y)
+        c.lineTo(x, top - Math.sign(dy) * 10)
+        c.stroke()
+      }
       c.strokeRect(x - 2.2, y - 2.2, 4.4, 4.4)
     }
     c.strokeStyle = '#1c2832dc'
@@ -110,20 +142,35 @@ function instruments(
   zoom: number,
   rings: boolean
 ) {
+  const used: Box[] = [
+    [35, 94, 33, 81],
+    [w - 35, 42, 25, 36],
+    [145, h - 30, 144, 21],
+    [w - 73, h - 36, 62, 28]
+  ]
   if (rings) {
+    used.push([w / 2, h / 2, 11, 11])
     c.save()
     c.textAlign = 'center'
     c.font = '11px Code'
-    const step = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((n) => nm * n > w / 18) ?? 500
+    const step =
+      zoom <= 0.2 ? 50 : ([1, 2, 5, 10, 20, 50, 100, 200, 500].find((n) => nm * n > w / 18) ?? 500)
     for (let n = step; n * nm < Math.hypot(w, h) / 2; n += step) {
-      c.strokeStyle = '#b7c8d373'
-      c.lineWidth = 0.85
-      c.setLineDash([3, 4])
+      const rim = n === 200
+      c.strokeStyle = rim ? '#ff955dbb' : '#b7c8d373'
+      c.lineWidth = rim ? 1.25 : 0.85
+      c.setLineDash(rim ? [7, 4] : [3, 4])
       c.beginPath()
       c.arc(w / 2, h / 2, n * nm, 0, Math.PI * 2)
       c.stroke()
-      c.fillStyle = '#acbfce'
-      c.fillText(n + ' NM', w / 2 - n * nm * 0.866, h / 2 + n * nm * 0.5 - 4)
+      const x = w / 2 - n * nm * 0.866,
+        y = h / 2 + n * nm * 0.5
+      if (x < 25 || y > h - 12) continue
+      used.push([x, y, 24, 8])
+      c.fillStyle = '#101820dd'
+      c.fillRect(x - 22, y - 7, 44, 14)
+      c.fillStyle = rim ? '#ffae78' : '#acbfce'
+      c.fillText(n + ' NM', x, y + 4)
     }
     c.setLineDash([])
     c.beginPath()
@@ -149,7 +196,9 @@ function instruments(
       c.font = '11px Code'
       c.textAlign = 'left'
       c.fillText(id, x + 7, y + 5)
+      used.push([x + 14, y, 18, 9])
     }
+  return used
 }
 
 function trafficLayer(el: HTMLCanvasElement, s: State, tracks: Tracks) {
@@ -230,9 +279,10 @@ function viewport(el: HTMLCanvasElement): [Canvas, number, number] {
   return [c, w, h]
 }
 
-// Keep the offline terrain in one composited layer. Only the station overlay
+// Reuse composited layers for the offline terrain. Only the station overlay
 // needs a new raster when the viewport or a track changes.
-export function flightMap() {
+export function flightMap(load: ChartLoader, repaint: () => void, notify: (message: string) => void) {
+  const chart = background(load, repaint, notify)
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const layers = new WeakMap<HTMLCanvasElement, { camera: Camera; traffic: Traffic }>()
   let labels: Labels | undefined
@@ -243,31 +293,19 @@ export function flightMap() {
     const [c, w, h] = viewport(el)
     if (!w || !h) return false
     const projection = project(s.center, zoom, w, h)
-    const { point, nm } = projection
-    const [x, y] = point(47.57, -122.38)
-    const width = projection.chartWidth
-    const height = w * zoom * 1.4
-    const image = el.previousElementSibling
-    if (!(image instanceof HTMLImageElement)) return false
-    const outside = x + width / 2 < 0 || x - width / 2 > w || y + height / 2 < 0 || y - height / 2 > h
-    image.hidden = outside
+    const { nm } = projection
+    chart(el, s.center, projection, zoom, w, h)
     c.clearRect(0, 0, w + 1, h + 1)
-    if (!outside) {
-      image.style.transform = `translate3d(${x - width / 2}px,${y - height / 2}px,0) scale(${width / 1000},${height / 1400})`
-      if (!labels) {
-        c.save()
-        labels = measureCities(c)
-        c.restore()
-      }
-      drawCities(c, labels, point, w, h)
-    }
-    instruments(c, w, h, projection, zoom, v.rings)
+    if (!labels || !sameCenter(labels.center, s.center)) labels = measureCities(c, s.center)
+    const used = instruments(c, w, h, projection, zoom, v.rings)
     const traffic =
-      last?.traffic.flights === s.flights && last.traffic.center === s.center
+      last?.traffic.flights === s.flights && sameCenter(last.traffic.center, s.center)
         ? last.traffic
         : trafficLayer(el, s, tracks)
     layers.set(el, { camera, traffic })
-    drawTraffic(c, w, h, nm, traffic.contacts, v.flight ?? s.flights[0]?.hex)
+    const selected = v.flight ?? s.flights[0]?.hex
+    drawCities(c, labels, nm, w, h, used, traffic.contacts, selected, zoom < 0.5)
+    drawTraffic(c, w, h, nm, traffic.contacts, selected)
     return zoom !== v.mapZoom
   }
 }

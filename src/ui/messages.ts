@@ -28,6 +28,7 @@ export type Dialog =
   | { kind: 'error'; message: string }
 
 const simple = [
+  'mapRange',
   'retry',
   'close',
   'accept',

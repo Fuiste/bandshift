@@ -34,10 +34,19 @@ test('resizing or changing range keeps the map center fixed and scales all displ
   ]) {
     const p = project(origin, zoom, w, h)
     assert.deepEqual(p.point(origin.lat, origin.lon), [w / 2, h / 2])
-    const [x, y] = p.point(origin.lat + 0.1, origin.lon + 0.1)
-    assert.ok(Math.abs(x - w / 2 - 6 * p.nm * Math.cos((origin.lat * Math.PI) / 180)) < 1e-7)
-    assert.ok(Math.abs(y - h / 2 + 6 * p.nm) < 1e-7)
+    const [x, y] = p.point(origin.lat + 0.1, origin.lon)
+    assert.ok(Math.abs(x - w / 2) < 1e-7)
+    assert.ok(Math.abs(y - h / 2 + (((6371008.8 / 1852) * Math.PI) / 1800) * p.nm) < 1e-7)
   }
+})
+test('one click fits a regional ring and another returns to the exact previous zoom', () => {
+  const toggle = { type: 'mapRange' }
+  const local = update(initialView, { type: 'mapZoom', value: 1.375 })
+  const fit = update(local, toggle)
+  assert.equal(fit.mapZoom, 0.125)
+  assert.equal(update(fit, toggle).mapZoom, local.mapZoom)
+  const wheel = update(local, { type: 'mapZoom', value: 0.01 })
+  assert.equal(update(wheel, toggle).mapZoom, local.mapZoom)
 })
 test('flight history keeps fixes between frames, skips duplicates and evicts expired contacts', () => {
   const history = flightHistory()

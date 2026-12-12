@@ -1,4 +1,4 @@
-import { duration, spectrumKey, type Page } from './model.ts'
+import { rangeTitle, regionalZoom, duration, spectrumKey, type Page } from './model.ts'
 import type { Mount } from './runtime.ts'
 import type { Dialog } from './messages.ts'
 import { controls } from './controls.ts'
@@ -24,7 +24,7 @@ function nativeCaption(signal: AbortSignal) {
   overlay.addEventListener('geometrychange', sync, { signal })
 }
 
-export const mount: Mount = (read, dispatch, timers) => {
+export const mount: Mount = (read, dispatch, timers, loadChart) => {
   const app = find('#console')!,
     dialog = find<HTMLDialogElement>('dialog')!,
     notice = find('#notice')!
@@ -33,7 +33,7 @@ export const mount: Mount = (read, dispatch, timers) => {
   nativeCaption(signal)
   const desk = fieldDesk(timers.afterDownload),
     scope = spectrum(),
-    mapChart = flightMap(),
+    mapChart = flightMap(loadChart, repaint, notify),
     tracks = flightHistory(),
     audio = monitor(notify)
   let lastPage: Page | undefined, refreshId: number | undefined, prevFocus: Element | null | undefined
@@ -266,7 +266,14 @@ export const mount: Mount = (read, dispatch, timers) => {
         case 'map': {
           const [plus, minus] = app.querySelectorAll<HTMLButtonElement>('[data-a="mapZoom"]')
           if (plus) plus.disabled = view.mapZoom >= 4
-          if (minus) minus.disabled = view.mapZoom <= 0.125
+          const fit = view.mapZoom === regionalZoom
+          if (minus) minus.disabled = fit
+          const range = find<HTMLButtonElement>('[data-a="mapRange"]')
+          if (range) {
+            range.classList.toggle('on', fit)
+            range.title = rangeTitle(view.mapZoom)
+            range.setAttribute('aria-pressed', String(fit))
+          }
           app.querySelector('[data-v="rings"]')?.classList.toggle('on', view.rings)
           return repaint()
         }

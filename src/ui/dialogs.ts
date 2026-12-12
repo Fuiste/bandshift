@@ -168,7 +168,7 @@ export function popup(s: Snapshot, dialog: Dialog): string {
           'center',
           `<label><small>Latitude / ° north</small><input name="lat" type="number" step="any" min="-85" max="85" value="${s.center.lat}" required autofocus></label>
        <label><small>Longitude / ° east</small><input name="lon" type="number" step="any" min="-180" max="180" value="${s.center.lon}" required></label>
-       <small>Use negative coordinates west of Greenwich. The offline map covers Puget Sound. Other locations use a range plot.</small>`,
+       <small>Use negative degrees for south and west. Choose 200 NM on the map to see the full radius around this center.</small>`,
           'Set center'
         )
       )

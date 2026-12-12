@@ -79,7 +79,9 @@ test('peak offset ignores distant carriers and low-contrast bins', () => {
 test('airspace projection wraps the date line and retains a configurable origin', () => {
   const p = project({ lat: 0, lon: 179.9 }, 1, 1000, 600)
   assert.deepEqual(p.point(0, 179.9), [500, 300])
-  assert.ok(Math.abs(p.point(0, -179.9)[0] - 500 - 12 * p.nm) < 0.001)
+  assert.ok(
+    Math.abs(p.point(0, -179.9)[0] - 500 - (((6371008.8 / 1852) * Math.PI) / 900) * p.nm) < 0.001
+  )
 })
 test('burst inspector filters by time and threshold without manufacturing pulses', () => {
   const bursts = [

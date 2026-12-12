@@ -15,11 +15,13 @@ export type View = Readonly<{
   frozen: boolean
   full: boolean
   mapZoom: number
+  previousMapZoom: number
   rings: boolean
   threshold: number
 }>
 export const toggles = ['full', 'rings', 'peak', 'frozen'] as const
 export type ViewMessage =
+  | { type: 'mapRange' }
   | { type: 'page'; value: Page }
   | { type: 'toggle'; value: (typeof toggles)[number] }
   | { type: 'flight' | 'entry'; value: string }
@@ -61,6 +63,10 @@ export const listening = (hz: number, mode: Mode): Partial<Config> => ({ hz, mod
 export const task = (job: 'adsb' | 'hunt'): Partial<Config> =>
   job === 'adsb' ? { job, mode: 'ADSB', hz: 1090000000 } : { job, mode: 'IQ', hz: 433920000 }
 
+export const regionalZoom = 0.125
+export const rangeTitle = (zoom: number) =>
+  zoom === regionalZoom ? 'Return to previous zoom' : 'Fit a 200 NM radius around the map center'
+
 export const initialView: View = {
   page: 0,
   experiment: 0,
@@ -73,6 +79,7 @@ export const initialView: View = {
   frozen: false,
   full: false,
   mapZoom: 1,
+  previousMapZoom: 1,
   rings: true,
   threshold: 15
 }
@@ -88,8 +95,16 @@ export function update(view: View, msg: ViewMessage): View {
       return { ...view, [msg.value]: !view[msg.value] }
     case 'zoom':
       return { ...view, zoom: clamp(view.zoom + msg.value, 0, 5) }
-    case 'mapZoom':
-      return { ...view, mapZoom: clamp(view.mapZoom * msg.value, 0.125, 4) }
+    case 'mapRange':
+      return view.mapZoom === regionalZoom
+        ? { ...view, mapZoom: view.previousMapZoom }
+        : { ...view, previousMapZoom: view.mapZoom, mapZoom: regionalZoom }
+    case 'mapZoom': {
+      const mapZoom = clamp(view.mapZoom * msg.value, regionalZoom, 4)
+      return mapZoom === regionalZoom && view.mapZoom > regionalZoom
+        ? { ...view, previousMapZoom: view.mapZoom, mapZoom }
+        : { ...view, mapZoom }
+    }
     case 'flight':
     case 'entry':
     case 'threshold':
