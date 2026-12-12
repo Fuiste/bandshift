@@ -171,11 +171,13 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
       }
     }
   }
+  let rawActive = false
   let onLoss: (id: number, message: string) => void = () => {}
   const start = async (cfg: Config, iq = false) => {
     const id = ++epoch
     const input = store.value.inputs
     let lost: string | undefined
+    const initial: Sample[] = []
     const candidate = await open(
       exe,
       cfg,
@@ -183,7 +185,9 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
       devices.find((d) => 'rtl:' + d.index === cfg.source),
       iq,
       (e) => {
-        if (epoch === id && link) ingest(e)
+        if (epoch !== id) return
+        if (link) ingest(e)
+        else if (initial.length < 128 && ['adsb', 'ais', 'sensor'].includes(e.type)) initial.push(e)
       },
       (message) => {
         lost = message
@@ -195,6 +199,8 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
       throw Error(lost)
     }
     link = candidate
+    rawActive = iq
+    initial.forEach(ingest)
     return candidate.config
   }
   const change = async (to: Config, iq = false) => {
@@ -202,7 +208,7 @@ function session(options: Options, store: Store, initialDevices: readonly RtlDev
       restore = !!link
     error = null
     try {
-      if (link?.retune && !capture && !iq && sameExceptHz(before, to)) {
+      if (link?.retune && !rawActive && !capture && !iq && sameExceptHz(before, to)) {
         await link.retune(to.hz)
         clear()
         return to
